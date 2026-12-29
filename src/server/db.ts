@@ -2,11 +2,13 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   BotSettings,
   Edition,
+  EditionTranslation,
   EditionWithStories,
   RawTweet,
   ScrapeRun,
   Story,
   StoryExplainer,
+  StoryTranslation,
   VerificationSource,
   VerificationStatus,
 } from '../shared/types.js';
@@ -100,6 +102,7 @@ function initializeSchema(db: DatabaseSync): void {
       important_count INTEGER NOT NULL DEFAULT 0,
       tweet_count INTEGER NOT NULL DEFAULT 0,
       ai_provider_used TEXT NOT NULL DEFAULT 'heuristic',
+      translations TEXT,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -131,6 +134,7 @@ function initializeSchema(db: DatabaseSync): void {
       verification_query TEXT NOT NULL DEFAULT '',
       verification_sources TEXT NOT NULL DEFAULT '[]',
       is_published INTEGER NOT NULL DEFAULT 1,
+      translations TEXT,
       bookmarked INTEGER NOT NULL DEFAULT 0,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -191,6 +195,15 @@ function initializeSchema(db: DatabaseSync): void {
   }
   if (!colNames.has('explainer')) {
     db.exec('ALTER TABLE stories ADD COLUMN explainer TEXT;');
+  }
+  if (!colNames.has('translations')) {
+    db.exec('ALTER TABLE stories ADD COLUMN translations TEXT;');
+  }
+
+  const editionCols = db.prepare('PRAGMA table_info(editions)').all() as Array<{ name: string }>;
+  const edColNames = new Set(editionCols.map((c) => c.name));
+  if (!edColNames.has('translations')) {
+    db.exec('ALTER TABLE editions ADD COLUMN translations TEXT;');
   }
 }
 
@@ -473,6 +486,9 @@ function mapRowToEdition(row: Record<string, unknown>): Edition {
     importantCount: Number(row.important_count || 0),
     tweetCount: Number(row.tweet_count || 0),
     aiProviderUsed: String(row.ai_provider_used || 'heuristic'),
+    translations: row.translations
+      ? safeJsonParse<{ fr?: EditionTranslation } | undefined>(row.translations, undefined)
+      : undefined,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -522,6 +538,9 @@ function mapRowToStory(row: Record<string, unknown>, hydrateSources = true): Sto
     verificationQuery: String(row.verification_query || ''),
     verificationSources: safeJsonParse<VerificationSource[]>(row.verification_sources, []),
     isPublished: row.is_published === undefined ? true : Boolean(row.is_published),
+    translations: row.translations
+      ? safeJsonParse<{ fr?: StoryTranslation } | undefined>(row.translations, undefined)
+      : undefined,
     bookmarked: Boolean(row.bookmarked),
     isRead: Boolean(row.is_read),
     createdAt: String(row.created_at),
@@ -560,8 +579,8 @@ export function saveEditionAndStories(
   db.prepare(`
     INSERT INTO editions (
       date, edition_number, title, executive_brief, top_themes, editorial_note,
-      is_demo, story_count, important_count, tweet_count, ai_provider_used, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      is_demo, story_count, important_count, tweet_count, ai_provider_used, translations, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(date) DO UPDATE SET
       title = excluded.title,
       executive_brief = excluded.executive_brief,
@@ -572,6 +591,7 @@ export function saveEditionAndStories(
       important_count = excluded.important_count,
       tweet_count = excluded.tweet_count,
       ai_provider_used = excluded.ai_provider_used,
+      translations = excluded.translations,
       updated_at = excluded.updated_at
   `).run(
     edition.date,
@@ -585,6 +605,7 @@ export function saveEditionAndStories(
     publishedStories.filter((s) => s.isImportant).length,
     edition.tweetCount,
     edition.aiProviderUsed,
+    edition.translations ? JSON.stringify(edition.translations) : null,
     edition.createdAt,
     edition.updatedAt,
   );
@@ -597,8 +618,8 @@ export function saveEditionAndStories(
       key_points, explainer, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
       urgency, tags, read_time_minutes, source_tweet_ids,
       verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
-      bookmarked, is_read, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      translations, bookmarked, is_read, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const allStories = [
@@ -635,6 +656,7 @@ export function saveEditionAndStories(
       s.verificationQuery,
       JSON.stringify(s.verificationSources || []),
       s.isPublished ? 1 : 0,
+      s.translations ? JSON.stringify(s.translations) : null,
       saved?.bookmarked || s.bookmarked ? 1 : 0,
       saved?.isRead || s.isRead ? 1 : 0,
       s.createdAt,

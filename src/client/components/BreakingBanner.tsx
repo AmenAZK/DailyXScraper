@@ -1,9 +1,11 @@
 import React from 'react';
 import { ArrowRight, Bookmark, Clock, Flame, Zap } from 'lucide-react';
 import { Story } from '../../shared/types';
+import { Language, UI_COPY, translateCategoryName, verificationLabel } from '../i18n';
 import { SchematicPreviewStrip } from './ExplainerCard';
 
 interface BreakingBannerProps {
+  lang: Language;
   importantStories: Story[];
   fallbackStories: Story[];
   onOpenStory: (story: Story) => void;
@@ -11,11 +13,13 @@ interface BreakingBannerProps {
 }
 
 export const BreakingBanner: React.FC<BreakingBannerProps> = ({
+  lang,
   importantStories,
   fallbackStories,
   onOpenStory,
   onToggleBookmark,
 }) => {
+  const t = UI_COPY[lang];
   const priorityPool = importantStories.length > 0 ? importantStories : fallbackStories;
   if (priorityPool.length === 0) return null;
 
@@ -31,7 +35,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
       <div className="breaking-ticker">
         <span className="breaking-label">
           <Zap size={13} />
-          Important Wire
+          {t.importantWire}
         </span>
         <div className="ticker-items">
           {tickerStories.map((s, idx) => (
@@ -39,7 +43,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
               {idx > 0 && <span style={{ color: 'var(--rule-subtle)' }}>•</span>}
               <button className="ticker-link" onClick={() => onOpenStory(s)}>
                 <strong style={{ color: 'var(--accent-breaking)', marginRight: 5 }}>
-                  [{s.category}]
+                  [{translateCategoryName(s.category, lang)}]
                 </strong>
                 {s.headline}
               </button>
@@ -50,22 +54,29 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
 
       <section className="hero-section">
         <div className="hero-grid">
-          {/* MAIN LEAD STORY */}
           <article className="hero-lead" onClick={() => onOpenStory(lead)}>
             <div className="meta-row">
+              <span className="rank-pill">#{lead.readingRank}</span>
               {lead.urgency === 'breaking' ? (
                 <span className="badge badge-breaking">
-                  <Flame size={11} /> Breaking Lead
+                  <Flame size={11} /> {t.breakingLead}
                 </span>
               ) : (
                 <span className="badge badge-high">
-                  <Flame size={11} /> Important Lead
+                  <Flame size={11} /> {t.importantLead}
                 </span>
               )}
-              <span className="badge badge-category">{lead.category}</span>
-              <span className="badge badge-score">Impact {lead.importanceScore}/100</span>
+              <span className={`badge ${verificationLabel(lead.verificationStatus, lang).className}`}>
+                {verificationLabel(lead.verificationStatus, lang).label}
+              </span>
+              <span className="badge badge-category">
+                {translateCategoryName(lead.category, lang)}
+              </span>
+              <span className="badge badge-score">
+                {t.impact} {lead.importanceScore}/100
+              </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Clock size={11} /> {lead.readTimeMinutes} min read
+                <Clock size={11} /> {lead.readTimeMinutes} {t.minRead}
               </span>
             </div>
 
@@ -75,7 +86,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
 
             {lead.whyItMatters && (
               <div className="why-box">
-                <div className="why-label">Why It Matters</div>
+                <div className="why-label">{t.whyItMatters}</div>
                 <div className="why-text">{lead.whyItMatters}</div>
               </div>
             )}
@@ -107,8 +118,8 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                 ))}
                 {lead.sourceTweetIds.length > 0 && (
                   <span className="meta-row">
-                    {lead.sourceTweetIds.length} X{' '}
-                    {lead.sourceTweetIds.length === 1 ? 'post' : 'posts'}
+                    {lead.sourceTweetIds.length}{' '}
+                    {lead.sourceTweetIds.length === 1 ? t.xPost : t.xPosts}
                   </span>
                 )}
               </div>
@@ -117,7 +128,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                 <button
                   className={`icon-btn-subtle ${lead.bookmarked ? 'active' : ''}`}
                   onClick={(e) => onToggleBookmark(lead, e)}
-                  title={lead.bookmarked ? 'Remove bookmark' : 'Save story'}
+                  title={lead.bookmarked ? t.savedBtn : t.save}
                 >
                   <Bookmark size={16} fill={lead.bookmarked ? 'currentColor' : 'none'} />
                 </button>
@@ -131,25 +142,28 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                     color: 'var(--accent-ai)',
                   }}
                 >
-                  Read Full Report <ArrowRight size={14} />
+                  {t.readFullReport} <ArrowRight size={14} />
                 </span>
               </div>
             </div>
           </article>
 
-          {/* PRIORITY SIDEBAR: IMPORTANT TODAY */}
           <aside>
             <div className="priority-sidebar-header">
               <h3 className="priority-sidebar-title">
                 <Flame size={14} />
-                Important Today
+                {t.importantToday}
               </h3>
-              <span className="meta-row">{priorityPool.length} critical briefs</span>
+              <span className="meta-row">
+                {priorityPool.length} {t.criticalBriefs}
+              </span>
             </div>
 
             {secondary.length === 0 ? (
               <p className="field-hint">
-                Additional high-impact stories from your X feed will appear here automatically.
+                {lang === 'fr'
+                  ? "Les autres dossiers prioritaires du fil X s'afficheront ici automatiquement."
+                  : 'Additional high-impact stories from your X feed will appear here automatically.'}
               </p>
             ) : (
               secondary.map((story) => (
@@ -159,8 +173,13 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                   onClick={() => onOpenStory(story)}
                 >
                   <div className="meta-row">
-                    <span className="badge badge-high">{story.urgency}</span>
-                    <span className="badge badge-category">{story.category}</span>
+                    <span className="rank-pill">#{story.readingRank}</span>
+                    <span className={`badge ${verificationLabel(story.verificationStatus, lang).className}`}>
+                      {verificationLabel(story.verificationStatus, lang).label}
+                    </span>
+                    <span className="badge badge-category">
+                      {translateCategoryName(story.category, lang)}
+                    </span>
                     <span>{story.importanceScore}/100</span>
                   </div>
                   <h4 className="priority-headline">{story.headline}</h4>
@@ -184,7 +203,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                     <button
                       className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
                       onClick={(e) => onToggleBookmark(story, e)}
-                      title="Save story"
+                      title={t.save}
                     >
                       <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
                     </button>

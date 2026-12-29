@@ -1,27 +1,30 @@
 import React from 'react';
 import { ArrowRight, BookOpen, GitBranch, Lightbulb } from 'lucide-react';
 import { StoryExplainer } from '../../shared/types';
+import { Language, UI_COPY } from '../i18n';
 
 interface ExplainerCardProps {
+  lang: Language;
   explainer: StoryExplainer;
 }
 
-export const ExplainerCard: React.FC<ExplainerCardProps> = ({ explainer }) => {
+export const ExplainerCard: React.FC<ExplainerCardProps> = ({ lang, explainer }) => {
+  const t = UI_COPY[lang];
   const steps = explainer.schematicSteps || [];
   const glossary = explainer.jargonBuster || [];
 
   return (
-    <section className="explainer-card" aria-label="Plain-English Breakdown and Visual Flow">
+    <section className="explainer-card" aria-label={t.explainerKicker}>
       <div className="explainer-header">
         <span className="explainer-kicker">
           <Lightbulb size={14} />
-          Plain-English Breakdown &amp; Visual Schematic
+          {t.explainerKicker}
         </span>
       </div>
 
       {explainer.simpleExplanation && (
         <div className="explainer-block">
-          <div className="explainer-sublabel">What&apos;s Actually Happening (Simple Context)</div>
+          <div className="explainer-sublabel">{t.simpleContext}</div>
           <p className="explainer-text">{explainer.simpleExplanation}</p>
         </div>
       )}
@@ -29,7 +32,7 @@ export const ExplainerCard: React.FC<ExplainerCardProps> = ({ explainer }) => {
       {explainer.analogy && (
         <div className="analogy-callout">
           <div className="explainer-sublabel" style={{ color: 'var(--accent-amber)' }}>
-            Real-World Analogy
+            {t.realWorldAnalogy}
           </div>
           <p className="explainer-text" style={{ marginBottom: 0 }}>
             {explainer.analogy}
@@ -43,7 +46,7 @@ export const ExplainerCard: React.FC<ExplainerCardProps> = ({ explainer }) => {
             className="explainer-sublabel"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            <GitBranch size={12} /> Visual Flow Schematic
+            <GitBranch size={12} /> {t.visualFlow}
           </div>
 
           <div className="schematic-flow">
@@ -75,7 +78,7 @@ export const ExplainerCard: React.FC<ExplainerCardProps> = ({ explainer }) => {
             className="explainer-sublabel"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
-            <BookOpen size={12} /> Jargon Buster
+            <BookOpen size={12} /> {t.jargonBuster}
           </div>
           <div className="jargon-grid">
             {glossary.map((item, idx) => (

@@ -15,6 +15,7 @@ import {
 import { todayDateString } from './demoSeed.js';
 import { generateJournalismEdition, scoreAndFilterTweets } from './ai/journalist.js';
 import { resolveActiveProvider } from './ai/llmClient.js';
+import { translateEditionToFrench } from './ai/translator.js';
 import { exportStaticWebsite } from './exportStatic.js';
 import { factCheckAndGateStories } from './pipeline/factChecker.js';
 import { runScrapers } from './scrapers/index.js';
@@ -199,15 +200,36 @@ export async function runFullPipeline(
       editorialNote: `${edition.editorialNote ? `${edition.editorialNote} ` : ''}Fact-Check Gate: ${publishedStories.length} verified/passed, ${rejectedStories.length} blocked (${gate.summary.recycledBlocked} recycled old slop, ${gate.summary.fakeOrUnverifiedBlocked} unverified/fake).`,
     };
 
+    // 4.8. Generate native French edition (EN + FR bilingual static bundle)
+    emitProgress(
+      run.id,
+      'writing',
+      'Preparing bilingual French edition (FR)...',
+      93,
+      logs,
+    );
+    const bilingual = await translateEditionToFrench(
+      verifiedEdition,
+      publishedStories,
+      rejectedStories,
+      settings,
+      secrets,
+      (msg) => emitProgress(run.id, 'writing', msg, 94, logs),
+    );
+
     // 5. Publish ONLY verified/passing stories to front page (and save blocked stories to audit log)
     emitProgress(
       run.id,
       'publishing',
-      `Publishing ${publishedStories.length} verified stories (${rejectedStories.length} blocked as recycled/fake) to ${settings.publicationName}...`,
-      95,
+      `Publishing ${bilingual.publishedStories.length} verified EN+FR stories (${bilingual.rejectedStories.length} blocked as recycled/fake) to ${settings.publicationName}...`,
+      96,
       logs,
     );
-    saveEditionAndStories(verifiedEdition, publishedStories, rejectedStories);
+    saveEditionAndStories(
+      bilingual.edition,
+      bilingual.publishedStories,
+      bilingual.rejectedStories,
+    );
 
     // 6. Optional auto-export to standalone static journalism website (dist-static/)
     if (settings.autoExportStatic) {
@@ -363,14 +385,34 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
     const rejectedStories =
       gate.published.length > 0 ? gate.rejected : gate.rejected.slice(3);
 
-    const verifiedEdition = {
+    const verifiedEditionRebuild = {
       ...edition,
       storyCount: publishedStories.length,
       importantCount: publishedStories.filter((s) => s.isImportant).length,
       editorialNote: `${edition.editorialNote ? `${edition.editorialNote} ` : ''}Fact-Check Gate: ${publishedStories.length} verified/passed, ${rejectedStories.length} blocked (${gate.summary.recycledBlocked} recycled old slop, ${gate.summary.fakeOrUnverifiedBlocked} unverified/fake).`,
     };
 
-    saveEditionAndStories(verifiedEdition, publishedStories, rejectedStories);
+    emitProgress(
+      run.id,
+      'writing',
+      'Preparing bilingual French edition (FR)...',
+      94,
+      logs,
+    );
+    const bilingualRebuild = await translateEditionToFrench(
+      verifiedEditionRebuild,
+      publishedStories,
+      rejectedStories,
+      settings,
+      secrets,
+      (msg) => emitProgress(run.id, 'writing', msg, 96, logs),
+    );
+
+    saveEditionAndStories(
+      bilingualRebuild.edition,
+      bilingualRebuild.publishedStories,
+      bilingualRebuild.rejectedStories,
+    );
 
     if (settings.autoExportStatic) {
       try {

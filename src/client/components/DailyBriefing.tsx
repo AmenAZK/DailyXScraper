@@ -1,22 +1,28 @@
 import React from 'react';
 import { Sparkles } from 'lucide-react';
 import { Edition } from '../../shared/types';
+import { Language, UI_COPY } from '../i18n';
 
 interface DailyBriefingProps {
+  lang: Language;
   edition: Edition;
 }
 
-export const DailyBriefing: React.FC<DailyBriefingProps> = ({ edition }) => {
+export const DailyBriefing: React.FC<DailyBriefingProps> = ({ lang, edition }) => {
+  const t = UI_COPY[lang];
   return (
-    <section className="briefing-card" aria-label="60-Second Daily Executive Brief">
+    <section className="briefing-card" aria-label={t.deskBriefKicker}>
       <div className="briefing-header">
-        <span className="briefing-kicker" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span
+          className="briefing-kicker"
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+        >
           <Sparkles size={13} />
-          The 60-Second Desk Brief
+          {t.deskBriefKicker}
         </span>
         <span className="meta-row">
-          {edition.tweetCount} X posts analyzed → {edition.storyCount} stories ({edition.importantCount}{' '}
-          Important) • Desk: {edition.aiProviderUsed}
+          {edition.tweetCount} {t.postsAnalyzed} → {edition.storyCount} {t.stories} (
+          {edition.importantCount} {t.important}) • {edition.aiProviderUsed}
         </span>
       </div>
 
@@ -26,7 +32,7 @@ export const DailyBriefing: React.FC<DailyBriefingProps> = ({ edition }) => {
       {edition.topThemes.length > 0 && (
         <div className="theme-chips">
           <span className="meta-row" style={{ marginRight: 4 }}>
-            TODAY&apos;S THEMES:
+            {t.todaysThemes}
           </span>
           {edition.topThemes.map((theme, idx) => (
             <span key={idx} className="theme-chip">
@@ -45,7 +51,7 @@ export const DailyBriefing: React.FC<DailyBriefingProps> = ({ edition }) => {
             fontFamily: 'var(--font-mono)',
           }}
         >
-          Editor&apos;s Note: {edition.editorialNote}
+          {t.editorsNote} {edition.editorialNote}
         </p>
       )}
     </section>

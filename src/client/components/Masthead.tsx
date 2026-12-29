@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Bookmark,
   Flame,
+  Languages,
   ListOrdered,
   Moon,
   Play,
@@ -12,6 +13,12 @@ import {
   Sun,
 } from 'lucide-react';
 import { CategoryDefinition, Edition } from '../../shared/types';
+import {
+  Language,
+  UI_COPY,
+  formatEditorialDate,
+  translateCategoryName,
+} from '../i18n';
 
 export type ActiveView =
   | { kind: 'frontpage' }
@@ -24,6 +31,8 @@ export type ActiveView =
   | { kind: 'search'; query: string };
 
 interface MastheadProps {
+  lang: Language;
+  onChangeLang: (lang: Language) => void;
   publicationName: string;
   publicationTagline: string;
   editions: Edition[];
@@ -48,19 +57,9 @@ interface MastheadProps {
   onOpenNewsroom: () => void;
 }
 
-function formatEditorialDate(dateStr?: string): string {
-  if (!dateStr) return new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-  const parsed = new Date(`${dateStr}T12:00:00Z`);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
-  return parsed.toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric',
-  });
-}
-
 export const Masthead: React.FC<MastheadProps> = ({
+  lang,
+  onChangeLang,
   publicationName,
   publicationTagline,
   editions,
@@ -84,6 +83,12 @@ export const Masthead: React.FC<MastheadProps> = ({
   onRunNow,
   onOpenNewsroom,
 }) => {
+  const t = UI_COPY[lang];
+  const displayTagline =
+    lang === 'fr' && publicationTagline === UI_COPY.en.taglineFallback
+      ? t.taglineFallback
+      : publicationTagline;
+
   return (
     <>
       <div className="utility-bar">
@@ -91,15 +96,15 @@ export const Masthead: React.FC<MastheadProps> = ({
           <div className="utility-left">
             <span className="status-pill">
               <span
-                className={`status-dot ${isRunning ? 'running' : schedulerEnabled && !staticReadOnly ? 'live' : ''}`}
+                className={`status-dot ${isRunning ? 'running' : schedulerEnabled || staticReadOnly ? 'live' : ''}`}
               />
               {staticReadOnly
-                ? 'Static Archive Edition'
+                ? t.staticArchive
                 : isRunning
-                  ? 'Newsroom Scraping & Writing...'
+                  ? t.scrapingWriting
                   : schedulerEnabled
-                    ? `24/7 Bot Active (${schedulerCron})`
-                    : '24/7 Scheduler Paused'}
+                    ? `${t.botActive} (${schedulerCron})`
+                    : t.botPaused}
             </span>
 
             {editions.length > 0 && (
@@ -119,8 +124,8 @@ export const Masthead: React.FC<MastheadProps> = ({
               >
                 {editions.map((ed) => (
                   <option key={ed.date} value={ed.date}>
-                    Edition #{ed.editionNumber} — {ed.date}
-                    {ed.isDemo ? ' (Sample)' : ''}
+                    {lang === 'fr' ? 'Édition' : 'Edition'} #{ed.editionNumber} — {ed.date}
+                    {ed.isDemo ? (lang === 'fr' ? ' (Démo)' : ' (Sample)') : ''}
                   </option>
                 ))}
               </select>
@@ -128,20 +133,38 @@ export const Masthead: React.FC<MastheadProps> = ({
           </div>
 
           <div className="utility-right">
+            {/* EN / FR LANGUAGE SWITCHER */}
+            <div className="lang-switcher" role="group" aria-label="Language selector">
+              <Languages size={13} style={{ marginLeft: 4, color: 'var(--ink-muted)' }} />
+              <button
+                type="button"
+                className={`lang-btn ${lang === 'en' ? 'active' : ''}`}
+                onClick={() => onChangeLang('en')}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                className={`lang-btn ${lang === 'fr' ? 'active' : ''}`}
+                onClick={() => onChangeLang('fr')}
+              >
+                FR
+              </button>
+            </div>
+
             {!staticReadOnly && (
               <>
                 <button
                   className="btn btn-primary"
                   onClick={onRunNow}
                   disabled={isRunning}
-                  title="Scrape X feed and publish fresh journalism now"
                 >
                   <Play size={13} />
-                  {isRunning ? 'Publishing...' : 'Scrape & Publish Now'}
+                  {isRunning ? t.publishing : t.scrapeNow}
                 </button>
                 <button className="btn" onClick={onOpenNewsroom}>
                   <Settings size={13} />
-                  Newsroom &amp; Setup
+                  {t.newsroomSetup}
                 </button>
               </>
             )}
@@ -149,7 +172,7 @@ export const Masthead: React.FC<MastheadProps> = ({
             <button
               className="btn btn-icon"
               onClick={onToggleTheme}
-              title={theme === 'light' ? 'Switch to Night Desk dark mode' : 'Switch to Broadsheet light mode'}
+              title={theme === 'light' ? 'Dark mode' : 'Light mode'}
             >
               {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
             </button>
@@ -160,11 +183,13 @@ export const Masthead: React.FC<MastheadProps> = ({
       <header className="masthead">
         <div className="container masthead-grid">
           <div className="masthead-meta-left">
-            <span>{formatEditorialDate(currentEdition?.date)}</span>
+            <span style={{ textTransform: 'capitalize' }}>
+              {formatEditorialDate(currentEdition?.date, lang)}
+            </span>
             <span>
               {currentEdition
-                ? `Vol. I • Edition #${currentEdition.editionNumber} • ${currentEdition.storyCount} Reports`
-                : 'Preparing Edition...'}
+                ? `Vol. I • ${lang === 'fr' ? 'Édition' : 'Edition'} #${currentEdition.editionNumber} • ${currentEdition.storyCount} ${t.reports}`
+                : t.loading}
             </span>
           </div>
 
@@ -178,7 +203,7 @@ export const Masthead: React.FC<MastheadProps> = ({
             }}
           >
             <h1 className="masthead-title">{publicationName}</h1>
-            <p className="masthead-tagline">{publicationTagline}</p>
+            <p className="masthead-tagline">{displayTagline}</p>
           </div>
 
           <div className="masthead-meta-right">
@@ -192,7 +217,7 @@ export const Masthead: React.FC<MastheadProps> = ({
               <Search size={14} />
               <input
                 type="search"
-                placeholder="Search stories, AI labs..."
+                placeholder={t.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
               />
@@ -207,7 +232,7 @@ export const Masthead: React.FC<MastheadProps> = ({
             className={`nav-pill ${activeView.kind === 'frontpage' ? 'active' : ''}`}
             onClick={() => onSelectView({ kind: 'frontpage' })}
           >
-            Front Page
+            {t.frontPage}
           </button>
 
           <button
@@ -215,7 +240,7 @@ export const Masthead: React.FC<MastheadProps> = ({
             onClick={() => onSelectView({ kind: 'ranked' })}
           >
             <ListOrdered size={14} />
-            Ranked #1 → #{currentEdition?.storyCount || 0}
+            {t.ranked} #1 → #{currentEdition?.storyCount || 0}
           </button>
 
           <button
@@ -223,7 +248,7 @@ export const Masthead: React.FC<MastheadProps> = ({
             onClick={() => onSelectView({ kind: 'important' })}
           >
             <Flame size={14} />
-            Important
+            {t.important}
             <span className="nav-count">{importantCount}</span>
           </button>
 
@@ -239,7 +264,7 @@ export const Masthead: React.FC<MastheadProps> = ({
                 className={`nav-pill ${isActive ? 'active' : ''}`}
                 onClick={() => onSelectView({ kind: 'category', category: cat.name })}
               >
-                {cat.name}
+                {translateCategoryName(cat.name, lang)}
                 {count > 0 && <span className="nav-count">{count}</span>}
               </button>
             );
@@ -252,16 +277,15 @@ export const Masthead: React.FC<MastheadProps> = ({
             onClick={() => onSelectView({ kind: 'saved' })}
           >
             <Bookmark size={13} />
-            Saved
+            {t.saved}
           </button>
 
           <button
             className={`nav-pill ${activeView.kind === 'blocked' ? 'active' : ''}`}
             onClick={() => onSelectView({ kind: 'blocked' })}
-            title="Stories caught and blocked as recycled old slop or unverified/fake news"
           >
             <ShieldAlert size={13} />
-            Blocked Slop
+            {t.blockedSlop}
             {blockedCount > 0 && <span className="nav-count">{blockedCount}</span>}
           </button>
 
@@ -270,7 +294,7 @@ export const Masthead: React.FC<MastheadProps> = ({
             onClick={() => onSelectView({ kind: 'wire' })}
           >
             <Radio size={13} />
-            Raw X Wire
+            {t.rawWire}
           </button>
         </div>
       </nav>

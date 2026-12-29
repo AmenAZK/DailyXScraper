@@ -12,10 +12,17 @@ import {
   X,
 } from 'lucide-react';
 import { Story } from '../../shared/types';
+import {
+  Language,
+  UI_COPY,
+  priorityTierLabel,
+  translateCategoryName,
+  verificationLabel,
+} from '../i18n';
 import { ExplainerCard } from './ExplainerCard';
-import { priorityTierMeta, verificationMeta } from './PriorityChecklist';
 
 interface ArticleModalProps {
+  lang: Language;
   story: Story;
   onClose: () => void;
   onToggleBookmark: (story: Story, e: React.MouseEvent) => void;
@@ -54,11 +61,16 @@ function renderWithHandles(text: string): React.ReactNode {
 }
 
 export const ArticleModal: React.FC<ArticleModalProps> = ({
+  lang,
   story,
   onClose,
   onToggleBookmark,
   onToggleRead,
 }) => {
+  const t = UI_COPY[lang];
+  const tier = priorityTierLabel(story.priorityTier, lang);
+  const ver = verificationLabel(story.verificationStatus, lang);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -87,35 +99,32 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
           }}
         >
           <div className="meta-row">
-            <span className="rank-pill">Rank #{story.readingRank}</span>
-            <span className={`badge ${priorityTierMeta(story.priorityTier).className}`}>
-              {priorityTierMeta(story.priorityTier).label}
+            <span className="rank-pill">
+              {t.rank} #{story.readingRank}
             </span>
-            <span className={`badge ${verificationMeta(story.verificationStatus).className}`}>
-              {verificationMeta(story.verificationStatus).label} ({story.verificationConfidence}%)
+            <span className={`badge ${tier.className}`}>{tier.label}</span>
+            <span className={`badge ${ver.className}`}>
+              {ver.label} ({story.verificationConfidence}%)
             </span>
-            <span className="badge badge-category">{story.category}</span>
-            <span className="badge badge-score">Impact {story.importanceScore}/100</span>
+            <span className="badge badge-category">
+              {translateCategoryName(story.category, lang)}
+            </span>
+            <span className="badge badge-score">
+              {t.impact} {story.importanceScore}/100
+            </span>
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <Clock size={12} /> {story.readTimeMinutes} min read
+              <Clock size={12} /> {story.readTimeMinutes} {t.minRead}
             </span>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button
-              className="btn"
-              onClick={() => onToggleRead(story)}
-              title="Toggle read status"
-            >
+            <button className="btn" onClick={() => onToggleRead(story)}>
               <CheckCircle2 size={14} />
-              {story.isRead ? 'Read' : 'Mark Read'}
+              {story.isRead ? t.read : t.markRead}
             </button>
-            <button
-              className="btn"
-              onClick={(e) => onToggleBookmark(story, e)}
-            >
+            <button className="btn" onClick={(e) => onToggleBookmark(story, e)}>
               <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
-              {story.bookmarked ? 'Saved' : 'Save'}
+              {story.bookmarked ? t.savedBtn : t.save}
             </button>
             <button className="btn btn-icon" onClick={onClose} aria-label="Close article">
               <X size={16} />
@@ -134,13 +143,15 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             borderBottom: '1px solid var(--rule-subtle)',
           }}
         >
-          <span>Signal Editorial Desk</span>
-          <span>•</span>
-          <span>Edition {story.editionDate}</span>
+          <span>{t.signalDesk}</span>
           <span>•</span>
           <span>
-            Synthesized from {story.sourceTweetIds.length} X{' '}
-            {story.sourceTweetIds.length === 1 ? 'post' : 'posts'}
+            {lang === 'fr' ? 'Édition' : 'Edition'} {story.editionDate}
+          </span>
+          <span>•</span>
+          <span>
+            {t.synthesizedFrom} {story.sourceTweetIds.length}{' '}
+            {story.sourceTweetIds.length === 1 ? t.xPost : t.xPosts}
           </span>
         </div>
 
@@ -156,13 +167,21 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                   color: 'var(--ink-primary)',
                 }}
               >
-                <ShieldCheck size={14} /> Reverse-Search Fact-Check ({story.verificationConfidence}%)
+                <ShieldCheck size={14} /> {t.factCheckTitle} ({story.verificationConfidence}%)
               </span>
               {story.verificationQuery && (
-                <span>Query: &ldquo;{story.verificationQuery}&rdquo;</span>
+                <span>
+                  {t.queryLabel} &ldquo;{story.verificationQuery}&rdquo;
+                </span>
               )}
             </div>
-            <div style={{ fontSize: 13, color: 'var(--ink-secondary)', marginBottom: story.verificationSources?.length ? 8 : 0 }}>
+            <div
+              style={{
+                fontSize: 13,
+                color: 'var(--ink-secondary)',
+                marginBottom: story.verificationSources?.length ? 8 : 0,
+              }}
+            >
               {story.verificationSummary}
             </div>
             {story.verificationSources && story.verificationSources.length > 0 && (
@@ -185,7 +204,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                     <strong>[{src.outlet}]</strong> {src.title.slice(0, 95)}
                     {src.ageDays !== null && (
                       <span className="meta-row" style={{ display: 'inline' }}>
-                        ({src.ageDays <= 1 ? 'today' : `${src.ageDays}d ago`})
+                        ({src.ageDays <= 1 ? t.todayLabel : `${src.ageDays}${t.daysAgo}`})
                       </span>
                     )}
                     <ExternalLink size={11} />
@@ -198,18 +217,21 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
 
         {story.priorityReason && (
           <div className="story-priority-note" style={{ marginBottom: 16, fontSize: 13.5 }}>
-            <strong>AI Reading Priority (#{story.readingRank}):</strong> {story.priorityReason}
+            <strong>
+              {t.aiReadingPriority} (#{story.readingRank}):
+            </strong>{' '}
+            {story.priorityReason}
           </div>
         )}
 
         {story.whyItMatters && (
           <div className="why-box">
-            <div className="why-label">Why It Matters</div>
+            <div className="why-label">{t.whyItMatters}</div>
             <div className="why-text">{story.whyItMatters}</div>
           </div>
         )}
 
-        {story.explainer && <ExplainerCard explainer={story.explainer} />}
+        {story.explainer && <ExplainerCard lang={lang} explainer={story.explainer} />}
 
         {story.keyPoints.length > 0 && (
           <div
@@ -231,7 +253,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                 marginBottom: 8,
               }}
             >
-              Key Takeaways
+              {t.keyTakeaways}
             </div>
             <ul className="key-points-list" style={{ marginBottom: 0 }}>
               {story.keyPoints.map((pt, i) => (
@@ -249,15 +271,14 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
 
         {story.tags.length > 0 && (
           <div className="source-chips" style={{ margin: '20px 0 26px' }}>
-            {story.tags.map((t) => (
-              <span key={t} className="source-chip">
-                #{t}
+            {story.tags.map((tag) => (
+              <span key={tag} className="source-chip">
+                #{tag}
               </span>
             ))}
           </div>
         )}
 
-        {/* VERIFIED SOURCE X POSTS */}
         <div style={{ paddingTop: 20, borderTop: '2px solid var(--rule-strong)' }}>
           <h3
             style={{
@@ -269,11 +290,11 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
               color: 'var(--ink-muted)',
             }}
           >
-            Primary Source Posts on X ({sources.length})
+            {t.primarySources} ({sources.length})
           </h3>
 
           {sources.length === 0 ? (
-            <p className="field-hint">Source post snapshots unavailable for this story.</p>
+            <p className="field-hint">—</p>
           ) : (
             sources.map((tweet) => (
               <div key={tweet.id} className="source-tweet-card">
@@ -283,7 +304,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                     <span className="meta-row" style={{ display: 'inline' }}>
                       @{tweet.authorHandle}
                       {tweet.authorVerified ? ' ✓' : ''} •{' '}
-                      {new Date(tweet.postedAt).toLocaleString()}
+                      {new Date(tweet.postedAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}
                     </span>
                   </div>
                   <a
@@ -293,7 +314,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                     className="btn"
                     style={{ textDecoration: 'none', padding: '4px 9px', fontSize: 11.5 }}
                   >
-                    Open on X <ExternalLink size={12} />
+                    {t.openOnX} <ExternalLink size={12} />
                   </a>
                 </div>
 
@@ -310,7 +331,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                       marginBottom: 10,
                     }}
                   >
-                    <strong>{tweet.quotedAuthor || 'Quoted post'}:</strong> {tweet.quotedText}
+                    <strong>{tweet.quotedAuthor || 'Citation'}:</strong> {tweet.quotedText}
                   </div>
                 )}
 

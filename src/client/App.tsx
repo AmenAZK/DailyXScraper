@@ -29,6 +29,16 @@ import {
   toggleStoryFlagsApi,
   triggerRunNow,
 } from './api';
+import {
+  Language,
+  UI_COPY,
+  detectInitialLanguage,
+  localizeEdition,
+  localizeStory,
+  priorityTierLabel,
+  translateCategoryDesc,
+  translateCategoryName,
+} from './i18n';
 import { ActiveView, Masthead } from './components/Masthead';
 import { BreakingBanner } from './components/BreakingBanner';
 import { DailyBriefing } from './components/DailyBriefing';
@@ -44,18 +54,19 @@ export default function App() {
     return saved === 'dark' ? 'dark' : 'light';
   });
 
+  const [lang, setLang] = useState<Language>(() => detectInitialLanguage());
+
   const [editions, setEditions] = useState<Edition[]>([]);
   const [currentEdition, setCurrentEdition] = useState<EditionWithStories | null>(null);
   const [settingsPayload, setSettingsPayload] = useState<SettingsPayload | null>(null);
   const [activeView, setActiveView] = useState<ActiveView>({ kind: 'frontpage' });
-  const [selectedStory, setSelectedStory] = useState<Story | null>(null);
+  const [selectedStoryId, setSelectedStoryId] = useState<string | null>(null);
   const [newsroomOpen, setNewsroomOpen] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Story[]>([]);
   const [bookmarkedStories, setBookmarkedStories] = useState<Story[]>([]);
 
-  // Ranking & priority filter controls
   const [sortDirection, setSortDirection] = useState<'most_important' | 'least_important'>(
     'most_important',
   );
@@ -65,7 +76,6 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Real-time pipeline progress via SSE
   const [isRunning, setIsRunning] = useState(false);
   const [progressLogs, setProgressLogs] = useState<PipelineProgressEvent[]>([]);
 
@@ -73,6 +83,22 @@ export default function App() {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem('daily-signal-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    localStorage.setItem('daily-signal-lang', lang);
+  }, [lang]);
+
+  const handleChangeLang = (next: Language) => {
+    setLang(next);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('lang', next);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      // Ignore if URL API unavailable
+    }
+  };
 
   const loadAll = useCallback(async (targetDate?: string) => {
     setError(null);
@@ -96,7 +122,6 @@ export default function App() {
     void loadAll();
   }, [loadAll]);
 
-  // Connect Server-Sent Events stream for real-time scrape/write progress
   useEffect(() => {
     if (isStaticMode()) return;
     let source: EventSource | null = null;
@@ -138,6 +163,7 @@ export default function App() {
     }
   }, [activeView]);
 
+  const t = UI_COPY[lang];
   const staticInfo = getStaticBundleInfo();
   const publicationName =
     settingsPayload?.settings.publicationName ||
@@ -146,18 +172,52 @@ export default function App() {
   const publicationTagline =
     settingsPayload?.settings.publicationTagline ||
     staticInfo?.publicationTagline ||
-    'Automated X Intelligence & AI Journalism Desk';
+    t.taglineFallback;
   const categories =
     settingsPayload?.settings.categories || staticInfo?.categories || DEFAULT_CATEGORIES;
 
-  const stories = currentEdition?.stories || [];
-  const rejectedStories = currentEdition?.rejectedStories || [];
+  // Localize active edition + stories cleanly for EN or FR
+  const localizedEdition = useMemo(
+    () => (currentEdition ? localizeEdition(currentEdition, lang) : null),
+    [currentEdition, lang],
+  );
+
+  const stories = useMemo(
+    () => (currentEdition?.stories || []).map((s) => localizeStory(s, lang)),
+    [currentEdition, lang],
+  );
+
+  const rejectedStories = useMemo(
+    () => (currentEdition?.rejectedStories || []).map((s) => localizeStory(s, lang)),
+    [currentEdition, lang],
+  );
+
+  const localizedSearchResults = useMemo(
+    () => searchResults.map((s) => localizeStory(s, lang)),
+    [searchResults, lang],
+  );
+
+  const localizedBookmarks = useMemo(
+    () => bookmarkedStories.map((s) => localizeStory(s, lang)),
+    [bookmarkedStories, lang],
+  );
+
+  const selectedStory = useMemo(() => {
+    if (!selectedStoryId) return null;
+    return (
+      stories.find((s) => s.id === selectedStoryId) ||
+      rejectedStories.find((s) => s.id === selectedStoryId) ||
+      localizedSearchResults.find((s) => s.id === selectedStoryId) ||
+      localizedBookmarks.find((s) => s.id === selectedStoryId) ||
+      null
+    );
+  }, [selectedStoryId, stories, rejectedStories, localizedSearchResults, localizedBookmarks]);
 
   const importantStories = useMemo(
     () =>
       stories
         .filter((s) => s.isImportant)
-        .sort((a, b) => b.importanceScore - a.importanceScore),
+        .sort((a, b) => a.readingRank - b.readingRank || b.importanceScore - a.importanceScore),
     [stories],
   );
 
@@ -222,7 +282,6 @@ export default function App() {
         ? { ...prev, stories: prev.stories.map((s) => (s.id === updated.id ? updated : s)) }
         : prev,
     );
-    setSelectedStory((prev) => (prev?.id === updated.id ? updated : prev));
     setSearchResults((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
     setBookmarkedStories((prev) =>
       updated.bookmarked
@@ -247,7 +306,7 @@ export default function App() {
   };
 
   const handleOpenStory = async (story: Story) => {
-    setSelectedStory(story);
+    setSelectedStoryId(story.id);
     if (!story.isRead && !isStaticMode()) {
       try {
         const updated = await toggleStoryFlagsApi(story.id, { isRead: true });
@@ -274,10 +333,12 @@ export default function App() {
   return (
     <div>
       <Masthead
+        lang={lang}
+        onChangeLang={handleChangeLang}
         publicationName={publicationName}
         publicationTagline={publicationTagline}
         editions={editions}
-        currentEdition={currentEdition}
+        currentEdition={localizedEdition}
         categories={categories}
         storyCountsByCategory={storyCountsByCategory}
         importantCount={importantStories.length}
@@ -289,9 +350,9 @@ export default function App() {
         onSearchChange={setSearchQuery}
         onSearchSubmit={handleSearchSubmit}
         theme={theme}
-        onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+        onToggleTheme={() => setTheme((prev) => (prev === 'light' ? 'dark' : 'light'))}
         schedulerEnabled={settingsPayload?.scheduler.enabled ?? false}
-        schedulerCron={settingsPayload?.scheduler.cronExpression || '0 */4 * * *'}
+        schedulerCron={settingsPayload?.scheduler.cronExpression || '0 */6 * * *'}
         isRunning={isRunning}
         staticReadOnly={isStaticMode()}
         onRunNow={handleRunNow}
@@ -315,7 +376,6 @@ export default function App() {
           </div>
         )}
 
-        {/* LIVE SCRAPE & WRITING PROGRESS STRIP */}
         {isRunning && latestProgress && (
           <div className="live-progress-bar">
             <div
@@ -344,30 +404,32 @@ export default function App() {
           </div>
         )}
 
-        {/* SAMPLE EDITION CALLOUT */}
-        {currentEdition?.isDemo && !isStaticMode() && (
+        {localizedEdition?.isDemo && !isStaticMode() && (
           <div className="demo-callout">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Sparkles size={18} color="var(--accent-ai)" />
               <div>
-                <strong>Previewing Sample Edition.</strong> Connect your real X feed via{' '}
-                <strong>Playwright ($0/mo free login)</strong> or <strong>Apify 24/7</strong> and
-                add an AI key (Gemini / OpenAI / Anthropic / Ollama) to auto-publish live daily
-                journalism.
+                <strong>
+                  {lang === 'fr' ? 'Aperçu Édition Démo.' : 'Previewing Sample Edition.'}
+                </strong>{' '}
+                {lang === 'fr'
+                  ? 'Connectez Apify ou Playwright dans Rédaction & Réglages pour générer votre vraie édition.'
+                  : 'Connect Apify or Playwright in Newsroom Setup to publish live daily journalism.'}
               </div>
             </div>
             <button className="btn btn-accent" onClick={() => setNewsroomOpen(true)}>
-              <Settings size={14} /> Open Newsroom Setup
+              <Settings size={14} /> {t.newsroomSetup}
             </button>
           </div>
         )}
 
-        {loading && !currentEdition ? (
+        {loading && !localizedEdition ? (
           <p style={{ padding: '48px 0', textAlign: 'center', color: 'var(--ink-muted)' }}>
-            Typesetting today&apos;s edition...
+            {t.loading}
           </p>
         ) : activeView.kind === 'wire' ? (
           <RawWireView
+            lang={lang}
             onSelectStoryById={(storyId) => {
               const found = stories.find((s) => s.id === storyId);
               if (found) void handleOpenStory(found);
@@ -379,25 +441,20 @@ export default function App() {
               <div className="category-band-title-wrap">
                 <ShieldAlert size={20} color="var(--accent-breaking)" />
                 <h2 className="category-band-title">
-                  Blocked by Fact-Check Gate ({rejectedStories.length})
+                  {t.blockedTitle} ({rejectedStories.length})
                 </h2>
               </div>
-              <span className="category-band-desc">
-                Stories rejected BEFORE publication after reverse internet search flagged them as
-                recycled old slop or unverified/fake rumors.
-              </span>
+              <span className="category-band-desc">{t.blockedDesc}</span>
             </div>
 
             {rejectedStories.length === 0 ? (
-              <p className="field-hint">
-                No stories were blocked in this edition — everything published passed reverse-search
-                verification.
-              </p>
+              <p className="field-hint">{t.noBlocked}</p>
             ) : (
               <div className="stories-grid">
                 {rejectedStories.map((story) => (
                   <StoryCard
                     key={story.id}
+                    lang={lang}
                     story={story}
                     showCategoryBadge
                     onOpen={handleOpenStory}
@@ -410,17 +467,18 @@ export default function App() {
         ) : activeView.kind === 'saved' ? (
           <section className="category-band">
             <div className="category-band-header">
-              <h2 className="category-band-title">Saved Reports ({bookmarkedStories.length})</h2>
+              <h2 className="category-band-title">
+                {t.savedTitle} ({localizedBookmarks.length})
+              </h2>
             </div>
-            {bookmarkedStories.length === 0 ? (
-              <p className="field-hint">
-                Click the bookmark icon on any article to save it to your reading list.
-              </p>
+            {localizedBookmarks.length === 0 ? (
+              <p className="field-hint">{t.noSaved}</p>
             ) : (
               <div className="stories-grid">
-                {bookmarkedStories.map((story) => (
+                {localizedBookmarks.map((story) => (
                   <StoryCard
                     key={story.id}
+                    lang={lang}
                     story={story}
                     showCategoryBadge
                     onOpen={handleOpenStory}
@@ -434,7 +492,7 @@ export default function App() {
           <section className="category-band">
             <div className="category-band-header">
               <h2 className="category-band-title">
-                Search: &ldquo;{activeView.query}&rdquo; ({searchResults.length})
+                &ldquo;{activeView.query}&rdquo; ({localizedSearchResults.length})
               </h2>
               <button
                 className="btn"
@@ -443,16 +501,17 @@ export default function App() {
                   setActiveView({ kind: 'frontpage' });
                 }}
               >
-                Back to Front Page
+                {t.backToFront}
               </button>
             </div>
-            {searchResults.length === 0 ? (
-              <p className="field-hint">No stories matched &ldquo;{activeView.query}&rdquo;.</p>
+            {localizedSearchResults.length === 0 ? (
+              <p className="field-hint">0</p>
             ) : (
               <div className="stories-grid">
-                {searchResults.map((story) => (
+                {localizedSearchResults.map((story) => (
                   <StoryCard
                     key={story.id}
+                    lang={lang}
                     story={story}
                     showCategoryBadge
                     onOpen={handleOpenStory}
@@ -468,11 +527,11 @@ export default function App() {
               <div className="category-band-title-wrap">
                 <ListOrdered size={20} color="var(--accent-ai)" />
                 <h2 className="category-band-title">
-                  All Stories Ranked ({rankedStories.length} of {stories.length})
+                  {t.allStoriesRanked} ({rankedStories.length} {t.of} {stories.length})
                 </h2>
               </div>
               <span className="category-band-desc">
-                Ordered from {sortDirection === 'most_important' ? 'Most Important (#1) → Least Important' : 'Least Important → Most Important (#1)'}
+                {sortDirection === 'most_important' ? t.mostToLeast : t.leastToMost}
               </span>
             </div>
 
@@ -482,35 +541,36 @@ export default function App() {
                   className={`btn ${sortDirection === 'most_important' ? 'btn-primary' : ''}`}
                   onClick={() => setSortDirection('most_important')}
                 >
-                  <ArrowDownWideNarrow size={14} /> Most → Least Important
+                  <ArrowDownWideNarrow size={14} /> {t.mostToLeast}
                 </button>
                 <button
                   className={`btn ${sortDirection === 'least_important' ? 'btn-primary' : ''}`}
                   onClick={() => setSortDirection('least_important')}
                 >
-                  <ArrowUpNarrowWide size={14} /> Least → Most Important
+                  <ArrowUpNarrowWide size={14} /> {t.leastToMost}
                 </button>
               </div>
 
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                {(
-                  [
-                    ['all', 'All Tiers'],
-                    ['must_read', 'Must Read'],
-                    ['should_read', 'Important'],
-                    ['worth_scanning', 'Scan'],
-                    ['optional', 'Optional'],
-                  ] as const
-                ).map(([val, label]) => (
-                  <button
-                    key={val}
-                    className={`nav-pill ${tierFilter === val ? 'active' : ''}`}
-                    style={{ padding: '4px 10px', fontSize: 12 }}
-                    onClick={() => setTierFilter(val)}
-                  >
-                    {label}
-                  </button>
-                ))}
+                <button
+                  className={`nav-pill ${tierFilter === 'all' ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => setTierFilter('all')}
+                >
+                  {t.allTiers}
+                </button>
+                {(['must_read', 'should_read', 'worth_scanning', 'optional'] as const).map(
+                  (tierKey) => (
+                    <button
+                      key={tierKey}
+                      className={`nav-pill ${tierFilter === tierKey ? 'active' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setTierFilter(tierKey)}
+                    >
+                      {priorityTierLabel(tierKey, lang).shortLabel}
+                    </button>
+                  ),
+                )}
 
                 <select
                   aria-label="Filter ranked stories by category"
@@ -525,10 +585,10 @@ export default function App() {
                     color: 'var(--ink-primary)',
                   }}
                 >
-                  <option value="all">All Categories</option>
+                  <option value="all">{t.allCategories}</option>
                   {categories.map((cat) => (
                     <option key={cat.id} value={cat.name}>
-                      {cat.name}
+                      {translateCategoryName(cat.name, lang)}
                     </option>
                   ))}
                 </select>
@@ -536,12 +596,13 @@ export default function App() {
             </div>
 
             {rankedStories.length === 0 ? (
-              <p className="field-hint">No stories match the selected priority tier and category.</p>
+              <p className="field-hint">—</p>
             ) : (
               <div className="stories-grid">
                 {rankedStories.map((story) => (
                   <StoryCard
                     key={story.id}
+                    lang={lang}
                     story={story}
                     showCategoryBadge
                     onOpen={handleOpenStory}
@@ -556,16 +617,15 @@ export default function App() {
             <div className="category-band-header" style={{ borderTopColor: 'var(--accent-breaking)' }}>
               <div className="category-band-title-wrap">
                 <Flame size={20} color="var(--accent-breaking)" />
-                <h2 className="category-band-title">Important &amp; Breaking Desk</h2>
+                <h2 className="category-band-title">{t.importantDeskTitle}</h2>
               </div>
-              <span className="category-band-desc">
-                The highest-impact AI breakthroughs and major trending developments you cannot miss.
-              </span>
+              <span className="category-band-desc">{t.importantDeskDesc}</span>
             </div>
             <div className="stories-grid">
               {importantStories.map((story) => (
                 <StoryCard
                   key={story.id}
+                  lang={lang}
                   story={story}
                   showCategoryBadge
                   onOpen={handleOpenStory}
@@ -590,11 +650,13 @@ export default function App() {
                           className="category-accent-bar"
                           style={{ background: catMeta?.accent || 'var(--accent-ai)' }}
                         />
-                        <h2 className="category-band-title">{activeView.category}</h2>
+                        <h2 className="category-band-title">
+                          {translateCategoryName(activeView.category, lang)}
+                        </h2>
                       </div>
                       <span className="category-band-desc">
-                        {catMeta?.description || ''} ({catStories.length}{' '}
-                        {catStories.length === 1 ? 'report' : 'reports'})
+                        {catMeta ? translateCategoryDesc(catMeta, lang) : ''} ({catStories.length}{' '}
+                        {catStories.length === 1 ? t.report : t.reports})
                       </span>
                     </div>
 
@@ -603,25 +665,24 @@ export default function App() {
                         className={`btn ${sortDirection === 'most_important' ? 'btn-primary' : ''}`}
                         onClick={() => setSortDirection('most_important')}
                       >
-                        <ArrowDownWideNarrow size={13} /> Most → Least
+                        <ArrowDownWideNarrow size={13} /> {t.mostToLeastShort}
                       </button>
                       <button
                         className={`btn ${sortDirection === 'least_important' ? 'btn-primary' : ''}`}
                         onClick={() => setSortDirection('least_important')}
                       >
-                        <ArrowUpNarrowWide size={13} /> Least → Most
+                        <ArrowUpNarrowWide size={13} /> {t.leastToMostShort}
                       </button>
                     </div>
                   </div>
                   {catStories.length === 0 ? (
-                    <p className="field-hint">
-                      No stories filed under {activeView.category} in this edition yet.
-                    </p>
+                    <p className="field-hint">—</p>
                   ) : (
                     <div className="stories-grid">
                       {catStories.map((story) => (
                         <StoryCard
                           key={story.id}
+                          lang={lang}
                           story={story}
                           onOpen={handleOpenStory}
                           onToggleBookmark={handleToggleBookmark}
@@ -634,19 +695,20 @@ export default function App() {
             })()}
           </section>
         ) : (
-          /* FRONT PAGE BROADSHEET LAYOUT */
-          currentEdition && (
+          localizedEdition && (
             <>
               <BreakingBanner
+                lang={lang}
                 importantStories={importantStories}
                 fallbackStories={stories}
                 onOpenStory={handleOpenStory}
                 onToggleBookmark={handleToggleBookmark}
               />
 
-              <DailyBriefing edition={currentEdition} />
+              <DailyBriefing lang={lang} edition={localizedEdition} />
 
               <PriorityChecklist
+                lang={lang}
                 stories={stories}
                 onOpenStory={handleOpenStory}
                 onViewAllRanked={() => {
@@ -657,7 +719,6 @@ export default function App() {
                 }}
               />
 
-              {/* CATEGORIZED EDITORIAL BANDS */}
               {categories.map((cat) => {
                 const catStories = storiesByCategory.get(cat.name) || [];
                 if (catStories.length === 0) return null;
@@ -670,16 +731,20 @@ export default function App() {
                             className="category-accent-bar"
                             style={{ background: cat.accent }}
                           />
-                          <h2 className="category-band-title">{cat.name}</h2>
+                          <h2 className="category-band-title">
+                            {translateCategoryName(cat.name, lang)}
+                          </h2>
                         </div>
-                        <div className="category-band-desc">{cat.description}</div>
+                        <div className="category-band-desc">
+                          {translateCategoryDesc(cat, lang)}
+                        </div>
                       </div>
 
                       <button
                         className="btn"
                         onClick={() => setActiveView({ kind: 'category', category: cat.name })}
                       >
-                        Section ({catStories.length}) <ArrowRight size={13} />
+                        {t.section} ({catStories.length}) <ArrowRight size={13} />
                       </button>
                     </div>
 
@@ -687,6 +752,7 @@ export default function App() {
                       {catStories.slice(0, 6).map((story) => (
                         <StoryCard
                           key={story.id}
+                          lang={lang}
                           story={story}
                           onOpen={handleOpenStory}
                           onToggleBookmark={handleToggleBookmark}
@@ -702,11 +768,11 @@ export default function App() {
 
         <footer className="site-footer">
           <span>
-            <strong>{publicationName}</strong> — Automated X-to-Journalism Publishing Platform
+            <strong>{publicationName}</strong> — {t.footerSub}
           </span>
           <span>
-            {currentEdition
-              ? `Edition #${currentEdition.editionNumber} • Updated ${new Date(currentEdition.updatedAt).toLocaleString()}`
+            {localizedEdition
+              ? `${lang === 'fr' ? 'Édition' : 'Edition'} #${localizedEdition.editionNumber} • ${t.updated} ${new Date(localizedEdition.updatedAt).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-US')}`
               : 'Ready'}
           </span>
         </footer>
@@ -714,8 +780,9 @@ export default function App() {
 
       {selectedStory && (
         <ArticleModal
+          lang={lang}
           story={selectedStory}
-          onClose={() => setSelectedStory(null)}
+          onClose={() => setSelectedStoryId(null)}
           onToggleBookmark={handleToggleBookmark}
           onToggleRead={handleToggleRead}
         />

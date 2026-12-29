@@ -122,6 +122,25 @@ export interface StoryExplainer {
   jargonBuster: JargonTerm[];
 }
 
+export interface StoryTranslation {
+  headline: string;
+  dek: string;
+  summary: string;
+  bodyParagraphs: string[];
+  whyItMatters: string;
+  keyPoints: string[];
+  priorityReason: string;
+  verificationSummary: string;
+  explainer?: StoryExplainer;
+}
+
+export interface EditionTranslation {
+  title: string;
+  executiveBrief: string;
+  topThemes: string[];
+  editorialNote: string;
+}
+
 export interface Story {
   id: string;
   editionDate: string;
@@ -150,6 +169,7 @@ export interface Story {
   verificationQuery: string;
   verificationSources: VerificationSource[];
   isPublished: boolean;
+  translations?: { fr?: StoryTranslation };
   bookmarked: boolean;
   isRead: boolean;
   createdAt: string;
@@ -168,6 +188,7 @@ export interface Edition {
   importantCount: number;
   tweetCount: number;
   aiProviderUsed: string;
+  translations?: { fr?: EditionTranslation };
   createdAt: string;
   updatedAt: string;
 }

@@ -1,10 +1,17 @@
 import React from 'react';
 import { Bookmark, CheckCircle2, Clock } from 'lucide-react';
 import { Story } from '../../shared/types';
+import {
+  Language,
+  UI_COPY,
+  priorityTierLabel,
+  translateCategoryName,
+  verificationLabel,
+} from '../i18n';
 import { SchematicPreviewStrip } from './ExplainerCard';
-import { priorityTierMeta, verificationMeta } from './PriorityChecklist';
 
 interface StoryCardProps {
+  lang: Language;
   story: Story;
   showCategoryBadge?: boolean;
   onOpen: (story: Story) => void;
@@ -12,15 +19,18 @@ interface StoryCardProps {
 }
 
 export const StoryCard: React.FC<StoryCardProps> = ({
+  lang,
   story,
   showCategoryBadge = false,
   onOpen,
   onToggleBookmark,
 }) => {
+  const t = UI_COPY[lang];
   const handles = Array.from(
     new Set((story.sources || []).map((s) => `@${s.authorHandle}`)),
   ).slice(0, 2);
-  const tier = priorityTierMeta(story.priorityTier);
+  const tier = priorityTierLabel(story.priorityTier, lang);
+  const ver = verificationLabel(story.verificationStatus, lang);
 
   return (
     <article
@@ -31,10 +41,12 @@ export const StoryCard: React.FC<StoryCardProps> = ({
         <div className="meta-row">
           <span className="rank-pill">#{story.readingRank}</span>
           <span className={`badge ${tier.className}`}>{tier.shortLabel}</span>
-          <span className={`badge ${verificationMeta(story.verificationStatus).className}`}>
-            {verificationMeta(story.verificationStatus).label}
-          </span>
-          {showCategoryBadge && <span className="badge badge-category">{story.category}</span>}
+          <span className={`badge ${ver.className}`}>{ver.label}</span>
+          {showCategoryBadge && (
+            <span className="badge badge-category">
+              {translateCategoryName(story.category, lang)}
+            </span>
+          )}
           <span className="badge badge-score">{story.importanceScore}/100</span>
           {story.isRead && (
             <span
@@ -45,7 +57,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
                 color: 'var(--accent-success)',
               }}
             >
-              <CheckCircle2 size={11} /> Read
+              <CheckCircle2 size={11} /> {t.read}
             </span>
           )}
         </div>
@@ -79,14 +91,14 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           <span>
             {handles.length > 0
               ? handles.join(', ')
-              : `${story.sourceTweetIds.length} X ${story.sourceTweetIds.length === 1 ? 'post' : 'posts'}`}
+              : `${story.sourceTweetIds.length} ${story.sourceTweetIds.length === 1 ? t.xPost : t.xPosts}`}
           </span>
         </div>
 
         <button
           className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
           onClick={(e) => onToggleBookmark(story, e)}
-          title={story.bookmarked ? 'Remove bookmark' : 'Save story'}
+          title={story.bookmarked ? t.savedBtn : t.save}
         >
           <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
         </button>

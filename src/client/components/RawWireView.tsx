@@ -2,12 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { ExternalLink, Eye, Heart, Repeat2, Search } from 'lucide-react';
 import { RawTweet } from '../../shared/types';
 import { fetchWireTweets } from '../api';
+import { Language, UI_COPY } from '../i18n';
 
 interface RawWireViewProps {
+  lang: Language;
   onSelectStoryById?: (storyId: string) => void;
 }
 
-export const RawWireView: React.FC<RawWireViewProps> = ({ onSelectStoryById }) => {
+export const RawWireView: React.FC<RawWireViewProps> = ({ lang, onSelectStoryById }) => {
+  const t = UI_COPY[lang];
   const [tweets, setTweets] = useState<RawTweet[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -43,10 +46,9 @@ export const RawWireView: React.FC<RawWireViewProps> = ({ onSelectStoryById }) =
         }}
       >
         <div>
-          <h2 className="category-band-title">Raw X Wire Audit Log</h2>
+          <h2 className="category-band-title">{t.rawWireTitle}</h2>
           <p className="category-band-desc" style={{ margin: '4px 0 0' }}>
-            Every post scraped from your X feed, its signal score, and whether the AI Desk included
-            it in a published story.
+            {t.rawWireDesc}
           </p>
         </div>
 
@@ -61,7 +63,7 @@ export const RawWireView: React.FC<RawWireViewProps> = ({ onSelectStoryById }) =
             <Search size={14} />
             <input
               type="search"
-              placeholder="Filter raw wire..."
+              placeholder={t.filterWirePlaceholder}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -73,7 +75,7 @@ export const RawWireView: React.FC<RawWireViewProps> = ({ onSelectStoryById }) =
               checked={onlyIncluded}
               onChange={(e) => setOnlyIncluded(e.target.checked)}
             />
-            Included in stories only
+            {t.includedOnly}
           </label>
         </div>
       </div>
@@ -116,7 +118,7 @@ export const RawWireView: React.FC<RawWireViewProps> = ({ onSelectStoryById }) =
                       style={{ padding: '3px 9px', fontSize: 11.5 }}
                       onClick={() => onSelectStoryById(t.usedInStoryId!)}
                     >
-                      Published in Story
+                      {UI_COPY[lang].publishedInStory}
                     </button>
                   )}
                   <a
