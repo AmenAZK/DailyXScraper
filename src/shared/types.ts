@@ -122,6 +122,26 @@ export interface StoryExplainer {
   jargonBuster: JargonTerm[];
 }
 
+export interface MarketImpactItem {
+  market: string;
+  direction: 'bullish' | 'bearish' | 'mixed' | 'watch';
+  impact: string;
+}
+
+export interface AnalystQuestion {
+  question: string;
+  analysis: string;
+}
+
+export interface StoryDeepAnalysis {
+  rootCauses: string[];
+  shortTermConsequences: string;
+  longTermConsequences: string;
+  marketImpacts: MarketImpactItem[];
+  keyQuestions: AnalystQuestion[];
+  whatToWatch: string[];
+}
+
 export interface StoryTranslation {
   headline: string;
   dek: string;
@@ -132,6 +152,7 @@ export interface StoryTranslation {
   priorityReason: string;
   verificationSummary: string;
   explainer?: StoryExplainer;
+  deepAnalysis?: StoryDeepAnalysis;
 }
 
 export interface EditionTranslation {
@@ -152,6 +173,7 @@ export interface Story {
   whyItMatters: string;
   keyPoints: string[];
   explainer?: StoryExplainer;
+  deepAnalysis?: StoryDeepAnalysis;
   category: string;
   isImportant: boolean;
   importanceScore: number;

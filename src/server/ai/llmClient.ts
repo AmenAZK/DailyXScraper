@@ -32,23 +32,39 @@ export function resolveActiveProvider(
   return 'heuristic';
 }
 
+function tryParseJson<T>(candidate: string): T | null {
+  try {
+    return JSON.parse(candidate) as T;
+  } catch {
+    // Attempt minor repair for trailing commas before } or ]
+    try {
+      const repaired = candidate.replace(/,\s*([}\]])/g, '$1');
+      return JSON.parse(repaired) as T;
+    } catch {
+      return null;
+    }
+  }
+}
+
 export function extractJsonObject<T>(rawText: string): T {
   const trimmed = rawText.trim();
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    // Strip markdown fences if present
-    const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    if (fenceMatch?.[1]) {
-      return JSON.parse(fenceMatch[1].trim()) as T;
-    }
-    const firstBrace = trimmed.indexOf('{');
-    const lastBrace = trimmed.lastIndexOf('}');
-    if (firstBrace !== -1 && lastBrace > firstBrace) {
-      return JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) as T;
-    }
-    throw new Error('Model response did not contain a valid JSON object.');
+  const direct = tryParseJson<T>(trimmed);
+  if (direct !== null) return direct;
+
+  const fenceMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch?.[1]) {
+    const fenced = tryParseJson<T>(fenceMatch[1].trim());
+    if (fenced !== null) return fenced;
   }
+
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const sliced = tryParseJson<T>(trimmed.slice(firstBrace, lastBrace + 1));
+    if (sliced !== null) return sliced;
+  }
+
+  throw new Error('Model response did not contain a valid JSON object.');
 }
 
 async function fetchJsonWithTimeout(

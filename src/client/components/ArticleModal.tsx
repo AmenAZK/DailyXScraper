@@ -33,6 +33,7 @@ import {
   THEME_OPTIONS,
   ThemeMode,
 } from '../theme';
+import { DeepAnalysisCard } from './DeepAnalysisCard';
 import { ExplainerCard } from './ExplainerCard';
 
 interface ArticleModalProps {
@@ -184,6 +185,9 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
       story.explainer?.simpleExplanation || '',
       story.explainer?.analogy || '',
       ...story.bodyParagraphs,
+      story.deepAnalysis?.shortTermConsequences || '',
+      story.deepAnalysis?.longTermConsequences || '',
+      ...(story.deepAnalysis?.keyQuestions || []).map((q) => `${q.question} ${q.analysis}`),
     ].filter(Boolean);
     const utter = new SpeechSynthesisUtterance(textParts.join('. '));
     utter.lang = lang === 'fr' ? 'fr-FR' : 'en-US';
@@ -580,6 +584,8 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
               <p key={idx}>{renderWithHandles(para)}</p>
             ))}
           </div>
+
+          {story.deepAnalysis && <DeepAnalysisCard lang={lang} analysis={story.deepAnalysis} />}
 
           {!focusMode && story.tags.length > 0 && (
             <div className="source-chips" style={{ margin: '20px 0 26px' }}>

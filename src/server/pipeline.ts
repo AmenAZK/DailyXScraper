@@ -13,6 +13,7 @@ import {
   upsertTweets,
 } from './db.js';
 import { todayDateString } from './demoSeed.js';
+import { enrichStoriesWithDeepAnalysis } from './ai/deepAnalyst.js';
 import { generateJournalismEdition, scoreAndFilterTweets } from './ai/journalist.js';
 import { resolveActiveProvider } from './ai/llmClient.js';
 import { translateEditionToFrench } from './ai/translator.js';
@@ -188,10 +189,26 @@ export async function runFullPipeline(
     );
 
     // Guarantee edition doesn't publish empty if every single story was uncorroborated developing chatter
-    const publishedStories =
+    const basePublishedStories =
       gate.published.length > 0 ? gate.published : gate.rejected.slice(0, 3).map((s, idx) => ({ ...s, readingRank: idx + 1, isPublished: true }));
     const rejectedStories =
       gate.published.length > 0 ? gate.rejected : gate.rejected.slice(3);
+
+    // 4.7. Deep Analytical Journalism Enrichment (5-6 rich paragraphs, root causes, consequences, cross-market ripples, key Q&As)
+    emitProgress(
+      run.id,
+      'writing',
+      `Deep Analyst expanding ${basePublishedStories.length} verified stories (causes, consequences, cross-market ripples, Q&A)...`,
+      90,
+      logs,
+    );
+    const publishedStories = await enrichStoriesWithDeepAnalysis(
+      basePublishedStories,
+      deskInput,
+      settings,
+      secrets,
+      (msg) => emitProgress(run.id, 'writing', msg, 92, logs),
+    );
 
     const verifiedEdition = {
       ...edition,
@@ -380,10 +397,25 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       (msg) => emitProgress(run.id, 'writing', msg, 92, logs),
     );
 
-    const publishedStories =
+    const basePublishedRebuild =
       gate.published.length > 0 ? gate.published : gate.rejected.slice(0, 3).map((s, idx) => ({ ...s, readingRank: idx + 1, isPublished: true }));
     const rejectedStories =
       gate.published.length > 0 ? gate.rejected : gate.rejected.slice(3);
+
+    emitProgress(
+      run.id,
+      'writing',
+      `Deep Analyst expanding ${basePublishedRebuild.length} verified stories (causes, consequences, cross-market ripples, Q&A)...`,
+      88,
+      logs,
+    );
+    const publishedStories = await enrichStoriesWithDeepAnalysis(
+      basePublishedRebuild,
+      deskInput,
+      settings,
+      secrets,
+      (msg) => emitProgress(run.id, 'writing', msg, 91, logs),
+    );
 
     const verifiedEditionRebuild = {
       ...edition,

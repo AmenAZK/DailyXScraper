@@ -1084,6 +1084,218 @@ textarea {
   font-weight: 700;
 }
 
+/* ---------- DEEP STRATEGIC ANALYSIS & MARKET RIPPLES ---------- */
+.deep-analysis-section {
+  margin: 28px 0 26px;
+  padding: 22px 24px;
+  border-radius: 12px;
+  border: 1px solid var(--rule-subtle);
+  border-top: 3px solid var(--ink-primary);
+  background: var(--bg-brief);
+}
+
+.deep-analysis-header {
+  margin-bottom: 16px;
+}
+
+.deep-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-primary);
+}
+
+.causes-consequences-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.deep-panel {
+  padding: 15px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--rule-subtle);
+  background: var(--bg-surface);
+}
+
+.deep-panel-title {
+  margin: 0 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--ink-muted);
+}
+
+.deep-bullet-list {
+  margin: 0;
+  padding-left: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13.5px;
+  line-height: 1.52;
+  color: var(--ink-primary);
+}
+
+.consequence-block {
+  margin-bottom: 12px;
+}
+
+.consequence-block p {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.54;
+  color: var(--ink-secondary);
+}
+
+.consequence-tag {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-amber);
+}
+
+.consequence-tag.long-term {
+  color: var(--accent-ai);
+}
+
+.deep-subsection {
+  margin-bottom: 18px;
+}
+
+.market-ripples-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.market-ripple-card {
+  padding: 13px 15px;
+  border-radius: 9px;
+  border: 1px solid var(--rule-subtle);
+  background: var(--bg-surface);
+}
+
+.market-ripple-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+
+.market-ripple-name {
+  font-size: 13.5px;
+  color: var(--ink-primary);
+}
+
+.market-ripple-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.dir-bullish {
+  background: rgba(21, 128, 61, 0.14);
+  color: var(--accent-success);
+  border: 1px solid rgba(21, 128, 61, 0.35);
+}
+
+.dir-bearish {
+  background: rgba(185, 28, 28, 0.13);
+  color: var(--accent-breaking);
+  border: 1px solid rgba(185, 28, 28, 0.35);
+}
+
+.dir-mixed {
+  background: rgba(180, 83, 9, 0.12);
+  color: var(--accent-amber);
+  border: 1px solid rgba(180, 83, 9, 0.3);
+}
+
+.dir-watch {
+  background: rgba(29, 78, 216, 0.1);
+  color: var(--accent-ai);
+  border: 1px solid rgba(29, 78, 216, 0.28);
+}
+
+.qa-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.qa-card {
+  padding: 14px 16px;
+  border-radius: 9px;
+  border: 1px solid var(--rule-subtle);
+  background: var(--bg-surface);
+}
+
+.qa-question {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-family: var(--font-serif);
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.32;
+  color: var(--ink-primary);
+  margin-bottom: 7px;
+}
+
+.qa-num {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ink-primary);
+  color: var(--bg-page);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.qa-answer {
+  margin: 0;
+  font-size: 13.8px;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+}
+
+.watch-strip {
+  padding: 14px 16px;
+  border-radius: 8px;
+  border-left: 3px solid var(--accent-ai);
+  background: var(--bg-surface);
+}
+
+@media (max-width: 720px) {
+  .causes-consequences-grid,
+  .market-ripples-grid {
+    grid-template-columns: 1fr;
+  }
+  .deep-analysis-section {
+    padding: 16px 15px;
+  }
+}
+
 /* ---------- 60-SECOND EXECUTIVE BRIEF ---------- */
 .briefing-card {
   margin: 30px 0;
