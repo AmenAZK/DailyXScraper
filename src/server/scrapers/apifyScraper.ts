@@ -146,8 +146,13 @@ async function runApifyActorAndFetchItems(
 
   const startJson = (await startRes.json()) as ApifyRunStartResponse;
   if (!startRes.ok || !startJson.data?.id) {
+    const hint = apifyToken.startsWith('AIza')
+      ? ' (Looks like a Gemini AIza... key was pasted into APIFY_TOKEN instead of apify_api_...!)'
+      : !apifyToken.startsWith('apify_api_')
+        ? ` (Token length=${apifyToken.length}, expected prefix "apify_api_" — double-check your APIFY_TOKEN secret has only the raw value without extra text.)`
+        : '';
     throw new Error(
-      `Apify failed to start Actor: ${startJson.error?.message || startRes.statusText}`,
+      `Apify failed to start Actor: ${startJson.error?.message || startRes.statusText}${hint}`,
     );
   }
 

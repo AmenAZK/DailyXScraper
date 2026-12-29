@@ -191,12 +191,23 @@ export interface RuntimeSecrets {
   anthropicApiKey: string;
 }
 
+function sanitizeSecret(raw: string | undefined, envVarName: string): string {
+  if (!raw) return '';
+  let val = raw.trim();
+  const prefixRe = new RegExp(`^${envVarName}\\s*=\\s*`, 'i');
+  val = val.replace(prefixRe, '').trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 export function getEnvSecrets(): RuntimeSecrets {
   return {
-    apifyToken: process.env.APIFY_TOKEN?.trim() || '',
-    geminiApiKey: process.env.GEMINI_API_KEY?.trim() || '',
-    openaiApiKey: process.env.OPENAI_API_KEY?.trim() || '',
-    anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || '',
+    apifyToken: sanitizeSecret(process.env.APIFY_TOKEN, 'APIFY_TOKEN'),
+    geminiApiKey: sanitizeSecret(process.env.GEMINI_API_KEY, 'GEMINI_API_KEY'),
+    openaiApiKey: sanitizeSecret(process.env.OPENAI_API_KEY, 'OPENAI_API_KEY'),
+    anthropicApiKey: sanitizeSecret(process.env.ANTHROPIC_API_KEY, 'ANTHROPIC_API_KEY'),
   };
 }
 
