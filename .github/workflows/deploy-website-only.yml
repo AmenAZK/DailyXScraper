@@ -1,0 +1,87 @@
+name: Deploy Website Only ($0 Apify)
+
+on:
+  # Automatically deploys UI, design, language & AI upgrades whenever code is pushed to main
+  # NEVER calls Apify — 0 Apify credits used!
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+      - 'vite.config.ts'
+      - '.github/workflows/deploy-website-only.yml'
+  workflow_dispatch:
+    inputs:
+      force_ai_rebuild:
+        description: 'Rewrite cached posts with Gemini ($0 Apify) to refresh Deep Analysis / FR'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily-signal-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy-ui:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore cached SQLite archive (reuses already-scraped X posts — $0 Apify!)
+        uses: actions/cache@v4
+        with:
+          path: data/
+          key: daily-signal-db-${{ github.run_id }}
+          restore-keys: |
+            daily-signal-db-
+
+      - name: Build updated journalism website & server
+        run: npm run build
+
+      - name: Smart Export (reuses cached articles or runs $0-Apify AI upgrade if needed)
+        env:
+          AI_PROVIDER: auto
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ENABLE_FACT_CHECK_GATE: 'true'
+          STRICT_FACT_CHECK: 'true'
+          AUTO_EXPORT_STATIC: 'true'
+        run: |
+          if [ "${{ inputs.force_ai_rebuild }}" = "true" ]; then
+            node dist-server/server/cli.js smart-export --force-rebuild
+          else
+            node dist-server/server/cli.js smart-export
+          fi
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload updated website bundle (dist-static/)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-static
+
+      - name: Deploy live website to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

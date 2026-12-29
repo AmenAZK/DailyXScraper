@@ -13,6 +13,7 @@
     "login": "tsx src/server/cli.ts login",
     "sync-following": "tsx src/server/cli.ts sync-following",
     "scrape": "tsx src/server/cli.ts run",
+    "rebuild": "tsx src/server/cli.ts rebuild",
     "export": "vite build && tsx src/server/cli.ts export",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
   },
