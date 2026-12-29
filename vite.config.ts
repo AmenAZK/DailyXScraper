@@ -11,6 +11,10 @@ export default defineConfig({
         target: 'http://localhost:3847',
         changeOrigin: true,
       },
+      '/audio': {
+        target: 'http://localhost:3847',
+        changeOrigin: true,
+      },
     },
   },
   build: {

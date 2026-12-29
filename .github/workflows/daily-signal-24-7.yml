@@ -40,6 +40,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Ensure ffmpeg is available for studio MP3 encoding
+        run: which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+
       - name: Restore SQLite archive cache (keeps past daily editions & deduplicated tweets)
         uses: actions/cache@v4
         with:

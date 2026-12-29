@@ -12,6 +12,7 @@ import {
   calculateApifyCostEstimate,
   hasPlaywrightSession,
 } from './config.js';
+import { AUDIO_DIR } from './ai/narrator.js';
 import {
   getAllRecentTweetsForWire,
   getBookmarkedStories,
@@ -338,6 +339,12 @@ app.get('/api/events', (req, res) => {
     pipelineEvents.off('progress', onProgress);
   });
 });
+
+// Serve generated studio audiobook MP3 files locally
+if (!fs.existsSync(AUDIO_DIR)) {
+  fs.mkdirSync(AUDIO_DIR, { recursive: true });
+}
+app.use('/audio', express.static(AUDIO_DIR));
 
 // Serve built SPA in production mode
 const distDir = path.join(PROJECT_ROOT, 'dist');

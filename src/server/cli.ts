@@ -66,7 +66,9 @@ async function main(): Promise<void> {
     const missingNewFeatures =
       !latest ||
       latest.stories.length === 0 ||
-      latest.stories.some((s) => !s.deepAnalysis || !s.translations?.fr?.headline);
+      latest.stories.some(
+        (s) => !s.deepAnalysis || !s.translations?.fr?.headline || !s.audioUrlEn,
+      );
 
     if (storedRealTweets.length > 0 && (forceRebuild || missingNewFeatures)) {
       console.log(

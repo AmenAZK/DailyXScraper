@@ -16,6 +16,7 @@ import { todayDateString } from './demoSeed.js';
 import { enrichStoriesWithDeepAnalysis } from './ai/deepAnalyst.js';
 import { generateJournalismEdition, scoreAndFilterTweets } from './ai/journalist.js';
 import { resolveActiveProvider } from './ai/llmClient.js';
+import { generateEditionAudiobooks } from './ai/narrator.js';
 import { translateEditionToFrench } from './ai/translator.js';
 import { exportStaticWebsite } from './exportStatic.js';
 import { factCheckAndGateStories } from './pipeline/factChecker.js';
@@ -234,17 +235,32 @@ export async function runFullPipeline(
       (msg) => emitProgress(run.id, 'writing', msg, 94, logs),
     );
 
+    // 4.9. Generate studio audiobook MP3s (EN + FR) via Gemini Native TTS ($0)
+    emitProgress(
+      run.id,
+      'writing',
+      'Recording studio audiobook narrations (EN + FR)...',
+      95,
+      logs,
+    );
+    const narrated = await generateEditionAudiobooks(
+      bilingual.edition,
+      bilingual.publishedStories,
+      secrets,
+      (msg) => emitProgress(run.id, 'writing', msg, 96, logs),
+    );
+
     // 5. Publish ONLY verified/passing stories to front page (and save blocked stories to audit log)
     emitProgress(
       run.id,
       'publishing',
-      `Publishing ${bilingual.publishedStories.length} verified EN+FR stories (${bilingual.rejectedStories.length} blocked as recycled/fake) to ${settings.publicationName}...`,
-      96,
+      `Publishing ${narrated.publishedStories.length} verified EN+FR stories with studio audio (${bilingual.rejectedStories.length} blocked) to ${settings.publicationName}...`,
+      97,
       logs,
     );
     saveEditionAndStories(
-      bilingual.edition,
-      bilingual.publishedStories,
+      narrated.edition,
+      narrated.publishedStories,
       bilingual.rejectedStories,
     );
 
@@ -440,9 +456,23 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       (msg) => emitProgress(run.id, 'writing', msg, 96, logs),
     );
 
-    saveEditionAndStories(
+    emitProgress(
+      run.id,
+      'writing',
+      'Recording studio audiobook narrations (EN + FR)...',
+      96,
+      logs,
+    );
+    const narratedRebuild = await generateEditionAudiobooks(
       bilingualRebuild.edition,
       bilingualRebuild.publishedStories,
+      secrets,
+      (msg) => emitProgress(run.id, 'writing', msg, 97, logs),
+    );
+
+    saveEditionAndStories(
+      narratedRebuild.edition,
+      narratedRebuild.publishedStories,
       bilingualRebuild.rejectedStories,
     );
 

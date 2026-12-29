@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StaticBundle } from '../shared/types.js';
 import { PROJECT_ROOT } from './config.js';
+import { AUDIO_DIR } from './ai/narrator.js';
 import {
   getAllEditionsWithStories,
   getAllRecentTweetsForWire,
@@ -46,6 +47,29 @@ export function exportStaticWebsite(): {
   const settings = loadSettings();
   const editions = getAllEditionsWithStories(45);
   const tweets = getAllRecentTweetsForWire(200);
+
+  // Copy active audiobook MP3 files for the latest 3 editions into dist-static/audio/
+  // so GitHub Pages streams real studio audio while staying lightweight & fast!
+  const referencedAudio = new Set<string>();
+  for (const ed of editions.slice(0, 3)) {
+    if (ed.audioUrlEn) referencedAudio.add(path.basename(ed.audioUrlEn));
+    if (ed.audioUrlFr) referencedAudio.add(path.basename(ed.audioUrlFr));
+    for (const s of ed.stories) {
+      if (s.audioUrlEn) referencedAudio.add(path.basename(s.audioUrlEn));
+      if (s.audioUrlFr) referencedAudio.add(path.basename(s.audioUrlFr));
+    }
+  }
+
+  if (referencedAudio.size > 0 && fs.existsSync(AUDIO_DIR)) {
+    const outAudioDir = path.join(outDir, 'audio');
+    fs.mkdirSync(outAudioDir, { recursive: true });
+    for (const fileName of referencedAudio) {
+      const srcFile = path.join(AUDIO_DIR, fileName);
+      if (fs.existsSync(srcFile)) {
+        fs.copyFileSync(srcFile, path.join(outAudioDir, fileName));
+      }
+    }
+  }
 
   const bundle: StaticBundle = {
     exportedAt: new Date().toISOString(),

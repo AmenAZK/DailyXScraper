@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bookmark, CheckCircle2, Clock, Maximize2 } from 'lucide-react';
+import { Bookmark, CheckCircle2, Clock, Headphones, Maximize2 } from 'lucide-react';
 import { Story } from '../../shared/types';
 import {
   Language,
@@ -87,6 +87,20 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
             <Clock size={11} /> {story.readTimeMinutes}m
           </span>
+          {(story.audioUrlEn || story.audioUrlFr) && (
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 3,
+                color: 'var(--accent-ai)',
+                fontWeight: 600,
+              }}
+              title={lang === 'fr' ? 'Livre audio studio disponible' : 'Studio audiobook available'}
+            >
+              <Headphones size={11} /> Audio
+            </span>
+          )}
           <span>•</span>
           <span>
             {handles.length > 0

@@ -33,6 +33,7 @@ import {
   THEME_OPTIONS,
   ThemeMode,
 } from '../theme';
+import { AudioPlayer } from './AudioPlayer';
 import { DeepAnalysisCard } from './DeepAnalysisCard';
 import { ExplainerCard } from './ExplainerCard';
 
@@ -231,6 +232,8 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   };
 
   const sources = story.sources || [];
+  const studioAudioSrc =
+    lang === 'fr' ? story.audioUrlFr || story.audioUrlEn : story.audioUrlEn;
 
   const renderVerificationAndSources = () => (
     <>
@@ -448,10 +451,12 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                   <Maximize2 size={13} />
                   {t.focusMode}
                 </button>
-                <button className="btn" onClick={handleToggleSpeech}>
-                  {speaking ? <VolumeX size={14} /> : <Volume2 size={14} />}
-                  {speaking ? t.stopAudio : t.listen}
-                </button>
+                {!studioAudioSrc && (
+                  <button className="btn" onClick={handleToggleSpeech}>
+                    {speaking ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                    {speaking ? t.stopAudio : t.listen}
+                  </button>
+                )}
                 <button className="btn" onClick={() => void handleShare()}>
                   {copied ? <Check size={14} /> : <Share2 size={14} />}
                   {copied ? t.linkCopied : t.share}
@@ -492,6 +497,21 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
           {/* HEADLINE & DEK */}
           <h1 className="article-modal-headline">{story.headline}</h1>
           <p className="article-modal-dek">{story.dek}</p>
+
+          {studioAudioSrc && (
+            <div style={{ marginBottom: 20 }}>
+              <AudioPlayer
+                src={studioAudioSrc}
+                title={story.headline}
+                subtitle={translateCategoryName(story.category, lang)}
+                lang={lang}
+                estimatedDurationSec={story.audioDurationSec}
+                onEnded={() => {
+                  if (focusMode && hasNext) onNext();
+                }}
+              />
+            </div>
+          )}
 
           {!focusMode && (
             <div
@@ -674,13 +694,15 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
 
           <span className="focus-bar-divider" />
 
-          <button
-            className={`focus-chip-btn ${speaking ? 'active' : ''}`}
-            onClick={handleToggleSpeech}
-            title={speaking ? t.stopAudio : t.listen}
-          >
-            {speaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
-          </button>
+          {!studioAudioSrc && (
+            <button
+              className={`focus-chip-btn ${speaking ? 'active' : ''}`}
+              onClick={handleToggleSpeech}
+              title={speaking ? t.stopAudio : t.listen}
+            >
+              {speaking ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            </button>
+          )}
           <button
             className="focus-chip-btn"
             onClick={() => void handleShare()}

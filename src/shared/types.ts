@@ -192,6 +192,9 @@ export interface Story {
   verificationSources: VerificationSource[];
   isPublished: boolean;
   translations?: { fr?: StoryTranslation };
+  audioUrlEn?: string;
+  audioUrlFr?: string;
+  audioDurationSec?: number;
   bookmarked: boolean;
   isRead: boolean;
   createdAt: string;
@@ -211,6 +214,9 @@ export interface Edition {
   tweetCount: number;
   aiProviderUsed: string;
   translations?: { fr?: EditionTranslation };
+  audioUrlEn?: string;
+  audioUrlFr?: string;
+  audioDurationSec?: number;
   createdAt: string;
   updatedAt: string;
 }

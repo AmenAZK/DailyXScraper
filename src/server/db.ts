@@ -104,6 +104,9 @@ function initializeSchema(db: DatabaseSync): void {
       tweet_count INTEGER NOT NULL DEFAULT 0,
       ai_provider_used TEXT NOT NULL DEFAULT 'heuristic',
       translations TEXT,
+      audio_url_en TEXT,
+      audio_url_fr TEXT,
+      audio_duration_sec INTEGER,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -137,6 +140,9 @@ function initializeSchema(db: DatabaseSync): void {
       verification_sources TEXT NOT NULL DEFAULT '[]',
       is_published INTEGER NOT NULL DEFAULT 1,
       translations TEXT,
+      audio_url_en TEXT,
+      audio_url_fr TEXT,
+      audio_duration_sec INTEGER,
       bookmarked INTEGER NOT NULL DEFAULT 0,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -204,11 +210,29 @@ function initializeSchema(db: DatabaseSync): void {
   if (!colNames.has('translations')) {
     db.exec('ALTER TABLE stories ADD COLUMN translations TEXT;');
   }
+  if (!colNames.has('audio_url_en')) {
+    db.exec('ALTER TABLE stories ADD COLUMN audio_url_en TEXT;');
+  }
+  if (!colNames.has('audio_url_fr')) {
+    db.exec('ALTER TABLE stories ADD COLUMN audio_url_fr TEXT;');
+  }
+  if (!colNames.has('audio_duration_sec')) {
+    db.exec('ALTER TABLE stories ADD COLUMN audio_duration_sec INTEGER;');
+  }
 
   const editionCols = db.prepare('PRAGMA table_info(editions)').all() as Array<{ name: string }>;
   const edColNames = new Set(editionCols.map((c) => c.name));
   if (!edColNames.has('translations')) {
     db.exec('ALTER TABLE editions ADD COLUMN translations TEXT;');
+  }
+  if (!edColNames.has('audio_url_en')) {
+    db.exec('ALTER TABLE editions ADD COLUMN audio_url_en TEXT;');
+  }
+  if (!edColNames.has('audio_url_fr')) {
+    db.exec('ALTER TABLE editions ADD COLUMN audio_url_fr TEXT;');
+  }
+  if (!edColNames.has('audio_duration_sec')) {
+    db.exec('ALTER TABLE editions ADD COLUMN audio_duration_sec INTEGER;');
   }
 }
 
@@ -494,6 +518,12 @@ function mapRowToEdition(row: Record<string, unknown>): Edition {
     translations: row.translations
       ? safeJsonParse<{ fr?: EditionTranslation } | undefined>(row.translations, undefined)
       : undefined,
+    audioUrlEn: row.audio_url_en ? String(row.audio_url_en) : undefined,
+    audioUrlFr: row.audio_url_fr ? String(row.audio_url_fr) : undefined,
+    audioDurationSec:
+      row.audio_duration_sec !== null && row.audio_duration_sec !== undefined
+        ? Number(row.audio_duration_sec)
+        : undefined,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
   };
@@ -549,6 +579,12 @@ function mapRowToStory(row: Record<string, unknown>, hydrateSources = true): Sto
     translations: row.translations
       ? safeJsonParse<{ fr?: StoryTranslation } | undefined>(row.translations, undefined)
       : undefined,
+    audioUrlEn: row.audio_url_en ? String(row.audio_url_en) : undefined,
+    audioUrlFr: row.audio_url_fr ? String(row.audio_url_fr) : undefined,
+    audioDurationSec:
+      row.audio_duration_sec !== null && row.audio_duration_sec !== undefined
+        ? Number(row.audio_duration_sec)
+        : undefined,
     bookmarked: Boolean(row.bookmarked),
     isRead: Boolean(row.is_read),
     createdAt: String(row.created_at),
@@ -587,8 +623,9 @@ export function saveEditionAndStories(
   db.prepare(`
     INSERT INTO editions (
       date, edition_number, title, executive_brief, top_themes, editorial_note,
-      is_demo, story_count, important_count, tweet_count, ai_provider_used, translations, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      is_demo, story_count, important_count, tweet_count, ai_provider_used, translations,
+      audio_url_en, audio_url_fr, audio_duration_sec, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(date) DO UPDATE SET
       title = excluded.title,
       executive_brief = excluded.executive_brief,
@@ -600,6 +637,9 @@ export function saveEditionAndStories(
       tweet_count = excluded.tweet_count,
       ai_provider_used = excluded.ai_provider_used,
       translations = excluded.translations,
+      audio_url_en = excluded.audio_url_en,
+      audio_url_fr = excluded.audio_url_fr,
+      audio_duration_sec = excluded.audio_duration_sec,
       updated_at = excluded.updated_at
   `).run(
     edition.date,
@@ -614,6 +654,9 @@ export function saveEditionAndStories(
     edition.tweetCount,
     edition.aiProviderUsed,
     edition.translations ? JSON.stringify(edition.translations) : null,
+    edition.audioUrlEn ?? null,
+    edition.audioUrlFr ?? null,
+    edition.audioDurationSec ?? null,
     edition.createdAt,
     edition.updatedAt,
   );
@@ -626,8 +669,8 @@ export function saveEditionAndStories(
       key_points, explainer, deep_analysis, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
       urgency, tags, read_time_minutes, source_tweet_ids,
       verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
-      translations, bookmarked, is_read, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      translations, audio_url_en, audio_url_fr, audio_duration_sec, bookmarked, is_read, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const allStories = [
@@ -666,6 +709,9 @@ export function saveEditionAndStories(
       JSON.stringify(s.verificationSources || []),
       s.isPublished ? 1 : 0,
       s.translations ? JSON.stringify(s.translations) : null,
+      s.audioUrlEn ?? null,
+      s.audioUrlFr ?? null,
+      s.audioDurationSec ?? null,
       saved?.bookmarked || s.bookmarked ? 1 : 0,
       saved?.isRead || s.isRead ? 1 : 0,
       s.createdAt,
