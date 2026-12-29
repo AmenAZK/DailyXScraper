@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { Story } from '../../shared/types';
+import { ExplainerCard } from './ExplainerCard';
 import { priorityTierMeta, verificationMeta } from './PriorityChecklist';
 
 interface ArticleModalProps {
@@ -207,6 +208,8 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             <div className="why-text">{story.whyItMatters}</div>
           </div>
         )}
+
+        {story.explainer && <ExplainerCard explainer={story.explainer} />}
 
         {story.keyPoints.length > 0 && (
           <div

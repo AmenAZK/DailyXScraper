@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight, Bookmark, Clock, Flame, Zap } from 'lucide-react';
 import { Story } from '../../shared/types';
+import { SchematicPreviewStrip } from './ExplainerCard';
 
 interface BreakingBannerProps {
   importantStories: Story[];
@@ -78,6 +79,8 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                 <div className="why-text">{lead.whyItMatters}</div>
               </div>
             )}
+
+            <SchematicPreviewStrip explainer={lead.explainer} />
 
             {lead.keyPoints.length > 0 && (
               <ul className="key-points-list">

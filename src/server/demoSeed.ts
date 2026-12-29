@@ -240,6 +240,22 @@ export function seedDemoEditionIfEmpty(): boolean {
         'Reported 4x reduction in token overhead removes a major cost barrier for agent loops.',
         'Practitioners highlight eval harnesses and rollback safety as the new competitive moat.',
       ],
+      explainer: {
+        simpleExplanation:
+          'Until now, AI coding agents forgot context quickly and burned huge token bills every time they ran tools. Persistent memory + isolated sandboxes let an AI safely work in the background for hours at a quarter of the cost.',
+        analogy:
+          'Think of older AI like a contractor who forgets the blueprint every 5 minutes and has to re-read the entire house plans from scratch; this upgrade gives them a locked workshop and a permanent workbench notebook.',
+        schematicSteps: [
+          { label: 'Persistent Memory', detail: 'AI remembers state across long tasks' },
+          { label: 'Isolated Sandbox', detail: 'Runs code & tools safely with rollbacks' },
+          { label: '4x Lower Tokens', detail: 'Multi-step loops become cheap enough' },
+          { label: 'Background Agents', detail: 'AI ships work while you focus elsewhere' },
+        ],
+        jargonBuster: [
+          { term: 'Agent Sandbox', meaning: 'A sealed virtual environment where an AI can execute code safely without harming real systems.' },
+          { term: 'Token Overhead', meaning: 'The extra AI text/compute billed repeatedly to remind the model what happened in earlier steps.' },
+        ],
+      },
       category: 'AI Industry',
       isImportant: true,
       importanceScore: 97,

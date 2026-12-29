@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bookmark, CheckCircle2, Clock } from 'lucide-react';
 import { Story } from '../../shared/types';
+import { SchematicPreviewStrip } from './ExplainerCard';
 import { priorityTierMeta, verificationMeta } from './PriorityChecklist';
 
 interface StoryCardProps {
@@ -55,6 +56,8 @@ export const StoryCard: React.FC<StoryCardProps> = ({
         {story.priorityReason && (
           <div className="story-priority-note">{story.priorityReason}</div>
         )}
+
+        <SchematicPreviewStrip explainer={story.explainer} />
 
         {story.tags.length > 0 && (
           <div className="source-chips" style={{ marginBottom: 14 }}>

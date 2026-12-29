@@ -2,9 +2,12 @@ import crypto from 'node:crypto';
 import {
   BotSettings,
   Edition,
+  JargonTerm,
   PriorityTier,
   RawTweet,
+  SchematicStep,
   Story,
+  StoryExplainer,
   UrgencyLevel,
 } from '../../shared/types.js';
 import { RuntimeSecrets } from '../config.js';
@@ -88,6 +91,12 @@ interface LlmStoryOutput {
   bodyParagraphs: string[];
   whyItMatters: string;
   keyPoints: string[];
+  explainer?: {
+    simpleExplanation?: string;
+    analogy?: string;
+    schematicSteps?: Array<{ label?: string; detail?: string }>;
+    jargonBuster?: Array<{ term?: string; meaning?: string }>;
+  };
   category: string;
   isImportant: boolean;
   importanceScore: number;
@@ -103,6 +112,38 @@ function inferPriorityTier(importanceScore: number, isImportant: boolean, urgenc
   if (isImportant || importanceScore >= 80) return 'should_read';
   if (importanceScore >= 65) return 'worth_scanning';
   return 'optional';
+}
+
+function normalizeExplainer(raw: LlmStoryOutput['explainer']): StoryExplainer | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const simpleExplanation = String(raw.simpleExplanation || '').trim();
+  const analogy = String(raw.analogy || '').trim();
+  const schematicSteps: SchematicStep[] = Array.isArray(raw.schematicSteps)
+    ? raw.schematicSteps
+        .map((step) => ({
+          label: String(step?.label || '').trim(),
+          detail: String(step?.detail || '').trim(),
+        }))
+        .filter((step) => step.label.length > 0)
+        .slice(0, 5)
+    : [];
+  const jargonBuster: JargonTerm[] = Array.isArray(raw.jargonBuster)
+    ? raw.jargonBuster
+        .map((j) => ({
+          term: String(j?.term || '').trim(),
+          meaning: String(j?.meaning || '').trim(),
+        }))
+        .filter((j) => j.term.length > 0 && j.meaning.length > 0)
+        .slice(0, 4)
+    : [];
+
+  if (!simpleExplanation && !analogy && schematicSteps.length === 0) return undefined;
+  return {
+    simpleExplanation,
+    analogy,
+    schematicSteps,
+    jargonBuster,
+  };
 }
 
 function defaultPriorityReason(tier: PriorityTier, category: string, score: number): string {
@@ -291,6 +332,16 @@ function buildHeuristicEdition(
       bodyParagraphs,
       whyItMatters: `Flagged with an importance score of ${importanceScore}/100 based on engagement velocity, author signal, and relevance to ${category}. Connect a Gemini, OpenAI, Anthropic, or Ollama model in Newsroom Setup for full narrative journalism synthesis.`,
       keyPoints,
+      explainer: {
+        simpleExplanation: summary,
+        analogy: `Connect Gemini (free tier) to generate a custom everyday analogy explaining this ${category} story without jargon.`,
+        schematicSteps: [
+          { label: `Signal on X`, detail: `${handles[0] || 'Feed'} posted an update` },
+          { label: category, detail: `Ranked ${importanceScore}/100` },
+          { label: 'Takeaway', detail: headline.slice(0, 72) },
+        ],
+        jargonBuster: [],
+      },
       category,
       isImportant,
       importanceScore,
@@ -396,6 +447,12 @@ EDITORIAL STANDARDS:
 ${categoryList}
 6. FACTUAL ATTRIBUTION: Only report facts supported by the provided tweets. Attribute statements accurately to @handles. Clearly distinguish confirmed announcements from rumors, opinions, or commentary.
 7. JOURNALISTIC TONE: Crisp broadsheet headlines (no clickbait, no emojis in headlines), tight subheads ("dek"), 2-4 clean reporting paragraphs per story, an analytical "whyItMatters" insight, and 2-4 sharp bullet "keyPoints".
+8. PLAIN-ENGLISH EXPLAINER, ANALOGY & VISUAL SCHEMATIC (REQUIRED ON EVERY STORY):
+   Make even highly technical AI, economics, or geopolitics stories effortless to grasp in seconds:
+   - "simpleExplanation": 2 plain-English sentences explaining the background context and what actually happened, zero unexplained jargon.
+   - "analogy": 1 vivid, concrete everyday real-world analogy ("Think of it like...") that makes a non-expert instantly get the core mechanism or impact.
+   - "schematicSteps": An ordered 3-to-4 step cause-and-effect / architecture flow diagram (Step 1 --> Step 2 --> Step 3 --> Outcome), where each step has a crisp "label" (2-5 words) and short "detail" (5-12 words) showing visually how A leads to B leads to C.
+   - "jargonBuster": 1 to 3 technical terms, acronyms, or names from the story defined in one plain sentence each (empty array [] if no jargon).
 
 Respond ONLY with valid JSON matching this exact schema:
 {
@@ -411,6 +468,18 @@ Respond ONLY with valid JSON matching this exact schema:
       "bodyParagraphs": ["Paragraph 1...", "Paragraph 2...", "Paragraph 3..."],
       "whyItMatters": "1-2 sentence sharp analytical takeaway",
       "keyPoints": ["Bullet 1", "Bullet 2", "Bullet 3"],
+      "explainer": {
+        "simpleExplanation": "Plain-English context explaining what happened and why people care.",
+        "analogy": "Think of this like...",
+        "schematicSteps": [
+          { "label": "Trigger / Input", "detail": "Short clear cause or mechanism" },
+          { "label": "Mechanism", "detail": "What changes under the hood" },
+          { "label": "Real-World Impact", "detail": "What this means for users or markets" }
+        ],
+        "jargonBuster": [
+          { "term": "Technical Term", "meaning": "Simple 1-sentence definition." }
+        ]
+      },
       "category": "Exact category name from the allowed list",
       "isImportant": true,
       "importanceScore": 95,
@@ -503,6 +572,7 @@ ${JSON.stringify(tweetIndex)}`;
           keyPoints: Array.isArray(s.keyPoints)
             ? s.keyPoints.map((k) => String(k).trim()).filter(Boolean).slice(0, 5)
             : [],
+          explainer: normalizeExplainer(s.explainer),
           category,
           isImportant: isImportant || priorityTier === 'must_read',
           importanceScore,

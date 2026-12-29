@@ -6,6 +6,7 @@ import {
   RawTweet,
   ScrapeRun,
   Story,
+  StoryExplainer,
   VerificationSource,
   VerificationStatus,
 } from '../shared/types.js';
@@ -113,6 +114,7 @@ function initializeSchema(db: DatabaseSync): void {
       body_paragraphs TEXT NOT NULL DEFAULT '[]',
       why_it_matters TEXT NOT NULL DEFAULT '',
       key_points TEXT NOT NULL DEFAULT '[]',
+      explainer TEXT,
       category TEXT NOT NULL,
       is_important INTEGER NOT NULL DEFAULT 0,
       importance_score INTEGER NOT NULL DEFAULT 50,
@@ -186,6 +188,9 @@ function initializeSchema(db: DatabaseSync): void {
   }
   if (!colNames.has('is_published')) {
     db.exec('ALTER TABLE stories ADD COLUMN is_published INTEGER NOT NULL DEFAULT 1;');
+  }
+  if (!colNames.has('explainer')) {
+    db.exec('ALTER TABLE stories ADD COLUMN explainer TEXT;');
   }
 }
 
@@ -485,6 +490,7 @@ function mapRowToStory(row: Record<string, unknown>, hydrateSources = true): Sto
     bodyParagraphs: safeJsonParse<string[]>(row.body_paragraphs, []),
     whyItMatters: String(row.why_it_matters || ''),
     keyPoints: safeJsonParse<string[]>(row.key_points, []),
+    explainer: row.explainer ? safeJsonParse<StoryExplainer | undefined>(row.explainer, undefined) : undefined,
     category: String(row.category),
     isImportant: Boolean(row.is_important),
     importanceScore: Number(row.importance_score || 50),
@@ -588,11 +594,11 @@ export function saveEditionAndStories(
   const insertStory = db.prepare(`
     INSERT INTO stories (
       id, edition_date, slug, headline, dek, summary, body_paragraphs, why_it_matters,
-      key_points, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
+      key_points, explainer, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
       urgency, tags, read_time_minutes, source_tweet_ids,
       verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
       bookmarked, is_read, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const allStories = [
@@ -612,6 +618,7 @@ export function saveEditionAndStories(
       JSON.stringify(s.bodyParagraphs),
       s.whyItMatters,
       JSON.stringify(s.keyPoints),
+      s.explainer ? JSON.stringify(s.explainer) : null,
       s.category,
       s.isImportant ? 1 : 0,
       s.importanceScore,

@@ -105,6 +105,23 @@ export interface RawTweet {
   filterNote?: string | null;
 }
 
+export interface SchematicStep {
+  label: string;
+  detail: string;
+}
+
+export interface JargonTerm {
+  term: string;
+  meaning: string;
+}
+
+export interface StoryExplainer {
+  simpleExplanation: string;
+  analogy: string;
+  schematicSteps: SchematicStep[];
+  jargonBuster: JargonTerm[];
+}
+
 export interface Story {
   id: string;
   editionDate: string;
@@ -115,6 +132,7 @@ export interface Story {
   bodyParagraphs: string[];
   whyItMatters: string;
   keyPoints: string[];
+  explainer?: StoryExplainer;
   category: string;
   isImportant: boolean;
   importanceScore: number;
