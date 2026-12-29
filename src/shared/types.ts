@@ -162,6 +162,11 @@ export interface EditionTranslation {
   editorialNote: string;
 }
 
+export interface AudioChapter {
+  title: string;
+  startSec: number;
+}
+
 export interface Story {
   id: string;
   editionDate: string;
@@ -195,6 +200,8 @@ export interface Story {
   audioUrlEn?: string;
   audioUrlFr?: string;
   audioDurationSec?: number;
+  audioChaptersEn?: AudioChapter[];
+  audioChaptersFr?: AudioChapter[];
   bookmarked: boolean;
   isRead: boolean;
   createdAt: string;

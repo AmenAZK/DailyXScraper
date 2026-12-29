@@ -1,162 +1,180 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Headphones, Pause, Play, RotateCcw, RotateCw } from 'lucide-react';
-import { Language } from '../i18n';
+import React, { useEffect, useState } from 'react';
+import {
+  BookmarkCheck,
+  Gauge,
+  Headphones,
+  ListMusic,
+  Minus,
+  Moon,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  RotateCw,
+} from 'lucide-react';
+import { AudioChapter } from '../../shared/types';
+import {
+  AudioTrack,
+  PLAYBACK_SPEEDS,
+  SleepTimerMode,
+  useAudio,
+} from '../AudioContext';
+import { Language, UI_COPY } from '../i18n';
 
 interface AudioPlayerProps {
+  trackId: string;
   src?: string;
   title: string;
   subtitle?: string;
   lang: Language;
+  storyId?: string;
+  chapters?: AudioChapter[];
   estimatedDurationSec?: number;
   compact?: boolean;
   onEnded?: () => void;
 }
 
-const SPEEDS = [0.85, 1, 1.15, 1.25, 1.5, 1.75, 2];
-
-function formatTime(sec: number): string {
+export function formatAudioTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '0:00';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
+  const total = Math.floor(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
+  }
   return `${m}:${s < 10 ? '0' : ''}${s}`;
 }
 
 /**
- * Audible / Podcast-grade HTML5 studio audio player with:
- * - Play / Pause + animated soundwave equalizer bars
- * - -15s / +15s skip controls
- * - Scrubbable timeline bar with live elapsed & total time
- * - Playback speed cycle (0.85x -> 2.0x)
- * - Native iOS / Android lock-screen Media Session API controls
+ * Audible-grade Studio Audiobook Player wired into the persistent Global AudioContext:
+ * - Seamless background playback across page navigation
+ * - Direct segmented speed bar (0.8x - 2.0x) + fine 0.05x +/- tuning (saved in localStorage)
+ * - Filled gradient scrub bar with interactive chapter markers & remaining-time toggle
+ * - Clickable chapter jump pills (The Report -> Deep Dive & Causes -> Markets & Key Q&A)
+ * - Sleep timer (Off / 5m / 15m / 30m / End of Story) with gentle studio fade-out
  */
 export const AudioPlayer: React.FC<AudioPlayerProps> = ({
+  trackId,
   src,
   title,
   subtitle,
   lang,
+  storyId,
+  chapters,
   estimatedDurationSec,
   compact = false,
   onEnded,
 }) => {
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [duration, setDuration] = useState(estimatedDurationSec || 0);
-  const [speedIdx, setSpeedIdx] = useState(1); // 1.0x default
-  const [loadFailed, setLoadFailed] = useState(false);
+  const t = UI_COPY[lang];
+  const {
+    track,
+    playing,
+    buffering,
+    currentTime,
+    duration,
+    speed,
+    sleepTimerMode,
+    sleepRemainingSec,
+    showRemainingTime,
+    activeChapterIndex,
+    failedSrcs,
+    playTrack,
+    togglePlayTrack,
+    seek,
+    skip,
+    jumpToChapter,
+    setSpeed,
+    setSleepTimer,
+    toggleTimeDisplay,
+    registerOnTrackEnded,
+  } = useAudio();
 
-  const speed = SPEEDS[speedIdx] ?? 1;
+  const [showSpeedDrawer, setShowSpeedDrawer] = useState(!compact);
+  const [showSleepDrawer, setShowSleepDrawer] = useState(false);
 
-  // Reset cleanly when track source or language changes
+  const isThisTrack = Boolean(src && track?.src === src);
+  const isPlayingHere = isThisTrack && playing;
+  const isBufferingHere = isThisTrack && buffering;
+
+  const displayDuration = isThisTrack
+    ? duration || estimatedDurationSec || 0
+    : estimatedDurationSec || 0;
+  const displayTime = isThisTrack ? currentTime : 0;
+  const progressPct =
+    displayDuration > 0 ? Math.min(100, Math.max(0, (displayTime / displayDuration) * 100)) : 0;
+
   useEffect(() => {
-    setPlaying(false);
-    setCurrentTime(0);
-    setLoadFailed(false);
-    setDuration(estimatedDurationSec || 0);
-    const el = audioRef.current;
-    if (el) {
-      el.pause();
-      el.currentTime = 0;
-      el.playbackRate = speed;
-    }
-  }, [src, estimatedDurationSec]);
+    if (!isThisTrack || !onEnded) return;
+    registerOnTrackEnded(onEnded);
+    return () => registerOnTrackEnded(null);
+  }, [isThisTrack, onEnded, registerOnTrackEnded]);
 
-  useEffect(() => {
-    if (audioRef.current) {
-      audioRef.current.playbackRate = speed;
-    }
-  }, [speed]);
+  if (!src || failedSrcs[src]) return null;
 
-  // Wire iOS / Android / Desktop Media Session lock-screen controls
-  useEffect(() => {
-    if (!playing || typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
-    try {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title,
-        artist: 'The Daily Signal — Studio Audiobook',
-        album: subtitle || (lang === 'fr' ? 'Édition Audio FR' : 'Daily Audio Edition'),
-      });
-      navigator.mediaSession.setActionHandler('play', () => void audioRef.current?.play());
-      navigator.mediaSession.setActionHandler('pause', () => audioRef.current?.pause());
-      navigator.mediaSession.setActionHandler('seekbackward', () => skip(-15));
-      navigator.mediaSession.setActionHandler('seekforward', () => skip(15));
-    } catch {
-      // Ignore browsers without full MediaSession support
-    }
-  }, [playing, title, subtitle, lang]);
-
-  if (!src || loadFailed) return null;
-
-  const togglePlay = async () => {
-    const el = audioRef.current;
-    if (!el) return;
-    if (playing) {
-      el.pause();
-    } else {
-      try {
-        el.playbackRate = speed;
-        await el.play();
-      } catch {
-        setLoadFailed(true);
-      }
-    }
+  const trackObj: AudioTrack = {
+    id: trackId,
+    src,
+    title,
+    subtitle,
+    lang,
+    storyId,
+    chapters,
+    estimatedDurationSec,
   };
 
-  const skip = (delta: number) => {
-    const el = audioRef.current;
-    if (!el) return;
-    const max = el.duration || duration || 0;
-    el.currentTime = Math.min(max, Math.max(0, el.currentTime + delta));
-    setCurrentTime(el.currentTime);
+  const handlePlayPause = () => {
+    togglePlayTrack(trackObj);
   };
 
-  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleSeekChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const val = Number(e.target.value);
-    const el = audioRef.current;
-    if (el) el.currentTime = val;
-    setCurrentTime(val);
+    if (!isThisTrack) {
+      playTrack(trackObj, val);
+    } else {
+      seek(val);
+    }
   };
 
-  const cycleSpeed = () => {
-    setSpeedIdx((prev) => (prev + 1) % SPEEDS.length);
+  const handleSkip = (delta: number) => {
+    if (!isThisTrack) {
+      playTrack(trackObj, Math.max(0, delta));
+    } else {
+      skip(delta);
+    }
   };
 
   const label =
     lang === 'fr'
       ? compact
         ? 'Briefing Audio Studio (FR)'
-        : 'Édition Livre Audio Studio (FR)'
+        : 'Livre Audio Intégral Studio (FR)'
       : compact
         ? 'Studio Daily Audio Briefing (EN)'
-        : 'Studio Audiobook Narration (EN)';
+        : 'Full Uncut Studio Audiobook (EN)';
+
+  const remaining = Math.max(0, displayDuration - displayTime);
+  const activeChapter =
+    isThisTrack && activeChapterIndex >= 0 ? chapters?.[activeChapterIndex] : undefined;
+
+  const sleepOptions: Array<{ mode: SleepTimerMode; label: string }> = [
+    { mode: 'off', label: t.sleepOff },
+    { mode: '5m', label: '5m' },
+    { mode: '15m', label: '15m' },
+    { mode: '30m', label: '30m' },
+    { mode: 'end_of_track', label: t.sleepEndOfStory },
+  ];
 
   return (
-    <div className={`audiobook-player ${compact ? 'is-compact' : ''} ${playing ? 'is-playing' : ''}`}>
-      <audio
-        ref={audioRef}
-        src={src}
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => {
-          if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-            setDuration(e.currentTarget.duration);
-          }
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          onEnded?.();
-        }}
-        onError={() => setLoadFailed(true)}
-      />
-
+    <div
+      className={`audiobook-player ${compact ? 'is-compact' : ''} ${isPlayingHere ? 'is-playing' : ''}`}
+    >
       <div className="audiobook-top">
         <div className="audiobook-meta">
           <span className="audiobook-badge">
-            <Headphones size={12} /> {label}
+            <Headphones size={13} /> {label}
           </span>
-          {playing && (
+          {isPlayingHere && (
             <span className="audio-eq" aria-hidden="true">
               <i />
               <i />
@@ -164,23 +182,54 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
               <i />
             </span>
           )}
+          {activeChapter && (
+            <span className="audio-now-chapter">
+              <BookmarkCheck size={11} /> {activeChapter.title}
+            </span>
+          )}
         </div>
 
-        <button
-          type="button"
-          className="audio-speed-btn"
-          onClick={cycleSpeed}
-          title={lang === 'fr' ? 'Vitesse de lecture' : 'Playback speed'}
-        >
-          {speed}×
-        </button>
+        <div className="audiobook-top-actions">
+          <button
+            type="button"
+            className={`audio-pill-toggle ${sleepTimerMode !== 'off' ? 'active' : ''}`}
+            onClick={() => {
+              setShowSleepDrawer((v) => !v);
+              if (compact) setShowSpeedDrawer(false);
+            }}
+            title={t.sleepTimer}
+          >
+            <Moon size={12} />
+            <span>
+              {sleepRemainingSec !== null
+                ? formatAudioTime(sleepRemainingSec)
+                : sleepTimerMode === 'end_of_track'
+                  ? t.sleepEndShort
+                  : t.sleepShort}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`audio-pill-toggle ${showSpeedDrawer ? 'active' : ''}`}
+            onClick={() => {
+              setShowSpeedDrawer((v) => !v);
+              setShowSleepDrawer(false);
+            }}
+            title={t.playbackSpeed}
+          >
+            <Gauge size={12} />
+            <span>{speed.toFixed(speed % 1 === 0 ? 1 : 2).replace(/0$/, '')}×</span>
+          </button>
+        </div>
       </div>
 
+      {/* MAIN TRANSPORT + GRADIENT TIMELINE */}
       <div className="audiobook-controls">
         <button
           type="button"
           className="audio-skip-btn"
-          onClick={() => skip(-15)}
+          onClick={() => handleSkip(-15)}
           title="-15s"
           aria-label="Back 15 seconds"
         >
@@ -190,17 +239,21 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
 
         <button
           type="button"
-          className="audio-play-btn"
-          onClick={() => void togglePlay()}
-          aria-label={playing ? 'Pause' : 'Play'}
+          className={`audio-play-btn ${isBufferingHere ? 'is-buffering' : ''}`}
+          onClick={handlePlayPause}
+          aria-label={isPlayingHere ? 'Pause' : 'Play'}
         >
-          {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />}
+          {isPlayingHere ? (
+            <Pause size={18} fill="currentColor" />
+          ) : (
+            <Play size={18} fill="currentColor" style={{ marginLeft: 2 }} />
+          )}
         </button>
 
         <button
           type="button"
           className="audio-skip-btn"
-          onClick={() => skip(15)}
+          onClick={() => handleSkip(15)}
           title="+15s"
           aria-label="Forward 15 seconds"
         >
@@ -209,22 +262,140 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({
         </button>
 
         <div className="audio-scrub-wrap">
-          <input
-            type="range"
-            className="audio-scrub"
-            min={0}
-            max={duration > 0 ? duration : 100}
-            step={0.5}
-            value={Math.min(currentTime, duration > 0 ? duration : 100)}
-            onChange={handleSeek}
-            aria-label="Audio progress"
-          />
+          <div className="audio-track-shell">
+            <div className="audio-track-rail">
+              <div className="audio-track-fill" style={{ width: `${progressPct}%` }} />
+              {chapters &&
+                chapters.length > 1 &&
+                displayDuration > 0 &&
+                chapters.slice(1).map((ch, idx) => {
+                  const pct = Math.min(98, Math.max(2, (ch.startSec / displayDuration) * 100));
+                  return (
+                    <span
+                      key={idx}
+                      className="audio-chapter-tick"
+                      style={{ left: `${pct}%` }}
+                      title={`${formatAudioTime(ch.startSec)} — ${ch.title}`}
+                    />
+                  );
+                })}
+            </div>
+            <input
+              type="range"
+              className="audio-scrub-overlay"
+              min={0}
+              max={displayDuration > 0 ? displayDuration : 100}
+              step={0.5}
+              value={Math.min(displayTime, displayDuration > 0 ? displayDuration : 100)}
+              onChange={handleSeekChange}
+              aria-label="Audio progress"
+            />
+          </div>
+
           <div className="audio-times">
-            <span>{formatTime(currentTime)}</span>
-            <span>{duration > 0 ? formatTime(duration) : '--:--'}</span>
+            <span>{formatAudioTime(displayTime)}</span>
+            <button
+              type="button"
+              className="audio-time-toggle"
+              onClick={toggleTimeDisplay}
+              title={t.toggleRemainingTime}
+            >
+              {displayDuration > 0
+                ? showRemainingTime
+                  ? `-${formatAudioTime(remaining)}`
+                  : formatAudioTime(displayDuration)
+                : '--:--'}
+            </button>
           </div>
         </div>
       </div>
+
+      {/* AUDIBLE SEGMENTED PLAYBACK SPEED TRAY */}
+      {showSpeedDrawer && (
+        <div className="audio-speed-tray" role="group" aria-label={t.playbackSpeed}>
+          <span className="audio-tray-label">{t.speedLabel}</span>
+          <div className="audio-speed-pills">
+            <button
+              type="button"
+              className="audio-fine-btn"
+              onClick={() => setSpeed(speed - 0.05)}
+              disabled={speed <= 0.6}
+              aria-label="Slower"
+            >
+              <Minus size={11} />
+            </button>
+            {PLAYBACK_SPEEDS.map((preset) => {
+              const active = Math.abs(speed - preset) < 0.025;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  className={`audio-speed-chip ${active ? 'active' : ''}`}
+                  onClick={() => setSpeed(preset)}
+                >
+                  {preset}×
+                </button>
+              );
+            })}
+            <button
+              type="button"
+              className="audio-fine-btn"
+              onClick={() => setSpeed(speed + 0.05)}
+              disabled={speed >= 2.25}
+              aria-label="Faster"
+            >
+              <Plus size={11} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* SLEEP TIMER TRAY */}
+      {showSleepDrawer && (
+        <div className="audio-speed-tray" role="group" aria-label={t.sleepTimer}>
+          <span className="audio-tray-label">{t.sleepTimer}</span>
+          <div className="audio-speed-pills">
+            {sleepOptions.map((opt) => (
+              <button
+                key={opt.mode}
+                type="button"
+                className={`audio-speed-chip ${sleepTimerMode === opt.mode ? 'active' : ''}`}
+                onClick={() => {
+                  setSleepTimer(opt.mode);
+                  setShowSleepDrawer(false);
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* CLICKABLE AUDIOBOOK CHAPTERS */}
+      {chapters && chapters.length > 1 && (
+        <div className="audio-chapters-bar">
+          <div className="audio-chapters-heading">
+            <ListMusic size={12} /> {t.chaptersLabel} ({chapters.length})
+          </div>
+          <div className="audio-chapters-list">
+            {chapters.map((ch, idx) => {
+              const isActive = isThisTrack && activeChapterIndex === idx;
+              return (
+                <button
+                  key={`${ch.startSec}-${idx}`}
+                  type="button"
+                  className={`audio-chapter-pill ${isActive ? 'active' : ''}`}
+                  onClick={() => jumpToChapter(trackObj, ch.startSec)}
+                >
+                  <span className="audio-chapter-time">{formatAudioTime(ch.startSec)}</span>
+                  <span className="audio-chapter-name">{ch.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,6 +1,16 @@
 import React from 'react';
-import { ArrowRight, Bookmark, Clock, Flame, Maximize2, Zap } from 'lucide-react';
+import {
+  ArrowRight,
+  Bookmark,
+  Clock,
+  Flame,
+  Headphones,
+  Maximize2,
+  Pause,
+  Zap,
+} from 'lucide-react';
 import { Story } from '../../shared/types';
+import { useAudio } from '../AudioContext';
 import { Language, UI_COPY, translateCategoryName, verificationLabel } from '../i18n';
 import { SchematicPreviewStrip } from './ExplainerCard';
 
@@ -20,12 +30,21 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
   onToggleBookmark,
 }) => {
   const t = UI_COPY[lang];
+  const { track, playing, togglePlayTrack } = useAudio();
   const priorityPool = importantStories.length > 0 ? importantStories : fallbackStories;
   if (priorityPool.length === 0) return null;
 
   const lead = priorityPool[0];
   const secondary = priorityPool.slice(1, 5);
   const tickerStories = priorityPool.slice(0, 4);
+
+  const leadAudioSrc =
+    lang === 'fr' ? lead.audioUrlFr || lead.audioUrlEn : lead.audioUrlEn;
+  const leadChapters =
+    lang === 'fr'
+      ? lead.audioChaptersFr || lead.audioChaptersEn
+      : lead.audioChaptersEn;
+  const isLeadPlaying = Boolean(leadAudioSrc && track?.src === leadAudioSrc && playing);
 
   const uniqueHandles = (story: Story) =>
     Array.from(new Set((story.sources || []).map((s) => `@${s.authorHandle}`))).slice(0, 4);
@@ -103,15 +122,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
               </ul>
             )}
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 12,
-                flexWrap: 'wrap',
-              }}
-            >
+            <div className="hero-actions-bar">
               <div className="source-chips">
                 {uniqueHandles(lead).map((h) => (
                   <span key={h} className="source-chip">
@@ -126,8 +137,31 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                 )}
               </div>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {leadAudioSrc && (
+                  <button
+                    type="button"
+                    className={`hero-audio-cta ${isLeadPlaying ? 'is-playing' : ''}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      togglePlayTrack({
+                        id: `story-${lead.id}-${lang}`,
+                        src: leadAudioSrc,
+                        title: lead.headline,
+                        subtitle: translateCategoryName(lead.category, lang),
+                        lang,
+                        storyId: lead.id,
+                        chapters: leadChapters,
+                        estimatedDurationSec: lead.audioDurationSec,
+                      });
+                    }}
+                  >
+                    {isLeadPlaying ? <Pause size={12} fill="currentColor" /> : <Headphones size={13} />}
+                    {isLeadPlaying ? t.pauseAudiobook : t.playAudiobook}
+                  </button>
+                )}
                 <button
+                  type="button"
                   className="btn"
                   style={{ padding: '5px 10px', fontSize: 12 }}
                   onClick={(e) => {
@@ -138,6 +172,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                   <Maximize2 size={12} /> {t.focusRead}
                 </button>
                 <button
+                  type="button"
                   className={`icon-btn-subtle ${lead.bookmarked ? 'active' : ''}`}
                   onClick={(e) => onToggleBookmark(lead, e)}
                   title={lead.bookmarked ? t.savedBtn : t.save}
@@ -150,7 +185,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                     alignItems: 'center',
                     gap: 4,
                     fontSize: 13,
-                    fontWeight: 600,
+                    fontWeight: 700,
                     color: 'var(--accent-ai)',
                   }}
                 >
@@ -160,7 +195,7 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
             </div>
           </article>
 
-          <aside>
+          <aside className="priority-sidebar">
             <div className="priority-sidebar-header">
               <h3 className="priority-sidebar-title">
                 <Flame size={14} />
@@ -178,47 +213,51 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
                   : 'Additional high-impact stories from your X feed will appear here automatically.'}
               </p>
             ) : (
-              secondary.map((story) => (
+              secondary.map((story, idx) => (
                 <article
                   key={story.id}
                   className="priority-item"
                   onClick={() => onOpenStory(story)}
                 >
-                  <div className="meta-row">
-                    <span className="rank-pill">#{story.readingRank}</span>
-                    <span className={`badge ${verificationLabel(story.verificationStatus, lang).className}`}>
-                      {verificationLabel(story.verificationStatus, lang).label}
-                    </span>
-                    <span className="badge badge-category">
-                      {translateCategoryName(story.category, lang)}
-                    </span>
-                    <span>{story.importanceScore}/100</span>
-                  </div>
-                  <h4 className="priority-headline">{story.headline}</h4>
-                  <p className="priority-summary">{story.summary}</p>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <div className="source-chips">
-                      {uniqueHandles(story)
-                        .slice(0, 2)
-                        .map((h) => (
-                          <span key={h} className="source-chip">
-                            {h}
-                          </span>
-                        ))}
+                  <div className="priority-item-num">0{idx + 2}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="meta-row">
+                      <span className="rank-pill">#{story.readingRank}</span>
+                      <span className={`badge ${verificationLabel(story.verificationStatus, lang).className}`}>
+                        {verificationLabel(story.verificationStatus, lang).label}
+                      </span>
+                      <span className="badge badge-category">
+                        {translateCategoryName(story.category, lang)}
+                      </span>
+                      <span>{story.importanceScore}/100</span>
                     </div>
-                    <button
-                      className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
-                      onClick={(e) => onToggleBookmark(story, e)}
-                      title={t.save}
+                    <h4 className="priority-headline">{story.headline}</h4>
+                    <p className="priority-summary">{story.summary}</p>
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                      }}
                     >
-                      <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
-                    </button>
+                      <div className="source-chips">
+                        {uniqueHandles(story)
+                          .slice(0, 2)
+                          .map((h) => (
+                            <span key={h} className="source-chip">
+                              {h}
+                            </span>
+                          ))}
+                      </div>
+                      <button
+                        type="button"
+                        className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
+                        onClick={(e) => onToggleBookmark(story, e)}
+                        title={t.save}
+                      >
+                        <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
+                      </button>
+                    </div>
                   </div>
                 </article>
               ))

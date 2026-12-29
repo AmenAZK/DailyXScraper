@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import {
+  AudioChapter,
   BotSettings,
   Edition,
   EditionTranslation,
@@ -143,6 +144,8 @@ function initializeSchema(db: DatabaseSync): void {
       audio_url_en TEXT,
       audio_url_fr TEXT,
       audio_duration_sec INTEGER,
+      audio_chapters_en TEXT,
+      audio_chapters_fr TEXT,
       bookmarked INTEGER NOT NULL DEFAULT 0,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL,
@@ -218,6 +221,12 @@ function initializeSchema(db: DatabaseSync): void {
   }
   if (!colNames.has('audio_duration_sec')) {
     db.exec('ALTER TABLE stories ADD COLUMN audio_duration_sec INTEGER;');
+  }
+  if (!colNames.has('audio_chapters_en')) {
+    db.exec('ALTER TABLE stories ADD COLUMN audio_chapters_en TEXT;');
+  }
+  if (!colNames.has('audio_chapters_fr')) {
+    db.exec('ALTER TABLE stories ADD COLUMN audio_chapters_fr TEXT;');
   }
 
   const editionCols = db.prepare('PRAGMA table_info(editions)').all() as Array<{ name: string }>;
@@ -585,6 +594,12 @@ function mapRowToStory(row: Record<string, unknown>, hydrateSources = true): Sto
       row.audio_duration_sec !== null && row.audio_duration_sec !== undefined
         ? Number(row.audio_duration_sec)
         : undefined,
+    audioChaptersEn: row.audio_chapters_en
+      ? safeJsonParse<AudioChapter[] | undefined>(row.audio_chapters_en, undefined)
+      : undefined,
+    audioChaptersFr: row.audio_chapters_fr
+      ? safeJsonParse<AudioChapter[] | undefined>(row.audio_chapters_fr, undefined)
+      : undefined,
     bookmarked: Boolean(row.bookmarked),
     isRead: Boolean(row.is_read),
     createdAt: String(row.created_at),
@@ -669,8 +684,8 @@ export function saveEditionAndStories(
       key_points, explainer, deep_analysis, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
       urgency, tags, read_time_minutes, source_tweet_ids,
       verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
-      translations, audio_url_en, audio_url_fr, audio_duration_sec, bookmarked, is_read, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      translations, audio_url_en, audio_url_fr, audio_duration_sec, audio_chapters_en, audio_chapters_fr, bookmarked, is_read, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   const allStories = [
@@ -712,6 +727,8 @@ export function saveEditionAndStories(
       s.audioUrlEn ?? null,
       s.audioUrlFr ?? null,
       s.audioDurationSec ?? null,
+      s.audioChaptersEn ? JSON.stringify(s.audioChaptersEn) : null,
+      s.audioChaptersFr ? JSON.stringify(s.audioChaptersFr) : null,
       saved?.bookmarked || s.bookmarked ? 1 : 0,
       saved?.isRead || s.isRead ? 1 : 0,
       s.createdAt,

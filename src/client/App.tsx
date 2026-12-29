@@ -58,6 +58,8 @@ import { StoryCard } from './components/StoryCard';
 import { ArticleModal } from './components/ArticleModal';
 import { RawWireView } from './components/RawWireView';
 import { NewsroomPanel } from './components/NewsroomPanel';
+import { MiniAudioBar } from './components/MiniAudioBar';
+import { useAudio } from './AudioContext';
 
 function loadLocalSet(key: string): Set<string> {
   try {
@@ -117,6 +119,7 @@ export default function App() {
   const [progressLogs, setProgressLogs] = useState<PipelineProgressEvent[]>([]);
 
   const { progress: pageScrollProgress, scrolled } = usePageScrollProgress();
+  const { track: activeAudioTrack } = useAudio();
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -314,6 +317,16 @@ export default function App() {
     return counts;
   }, [stories]);
 
+  const audiobookCount = useMemo(
+    () => stories.filter((s) => Boolean(s.audioUrlEn || s.audioUrlFr)).length,
+    [stories],
+  );
+
+  const totalReadMinutes = useMemo(
+    () => stories.reduce((sum, s) => sum + (s.readTimeMinutes || 3), 0),
+    [stories],
+  );
+
   const rankedStories = useMemo(() => {
     const filtered = stories.filter((s) => {
       if (tierFilter !== 'all' && s.priorityTier !== tierFilter) return false;
@@ -462,9 +475,10 @@ export default function App() {
   };
 
   const latestProgress = progressLogs[progressLogs.length - 1];
+  const showMiniAudio = Boolean(activeAudioTrack && !selectedStory);
 
   return (
-    <div>
+    <div className={showMiniAudio ? 'has-mini-audio' : undefined}>
       {/* TOP READING SCROLL PROGRESS BAR */}
       {!selectedStory && (
         <div className="scroll-progress-bar" style={{ width: `${pageScrollProgress}%` }} />
@@ -481,6 +495,8 @@ export default function App() {
         storyCountsByCategory={storyCountsByCategory}
         importantCount={importantStories.length}
         blockedCount={rejectedStories.length}
+        audiobookCount={audiobookCount}
+        totalReadMinutes={totalReadMinutes}
         activeView={activeView}
         onSelectView={handleSelectView}
         onSelectEditionDate={handleSelectEditionDate}
@@ -860,7 +876,7 @@ export default function App() {
         ) : (
           localizedEdition && (
             <>
-              <Reveal>
+              <Reveal variant="blur-in">
                 <BreakingBanner
                   lang={lang}
                   importantStories={importantStories}
@@ -870,11 +886,11 @@ export default function App() {
                 />
               </Reveal>
 
-              <Reveal delayMs={60}>
+              <Reveal variant="scale" delayMs={70}>
                 <DailyBriefing lang={lang} edition={localizedEdition} />
               </Reveal>
 
-              <Reveal delayMs={80}>
+              <Reveal variant="up" delayMs={90}>
                 <PriorityChecklist
                   lang={lang}
                   stories={stories}
@@ -891,9 +907,13 @@ export default function App() {
               {categories.map((cat) => {
                 const catStories = storiesByCategory.get(cat.name) || [];
                 if (catStories.length === 0) return null;
+                const useFeaturedLead = catStories.length >= 2;
                 return (
-                  <Reveal key={cat.id}>
-                    <section className="category-band">
+                  <Reveal key={cat.id} variant="rule-draw">
+                    <section
+                      className="category-band"
+                      style={{ '--band-rule-color': cat.accent } as React.CSSProperties}
+                    >
                       <div className="category-band-header">
                         <div>
                           <div className="category-band-title-wrap">
@@ -920,9 +940,13 @@ export default function App() {
                         </button>
                       </div>
 
-                      <div className="stories-grid">
+                      <div className={`stories-grid ${useFeaturedLead ? 'has-featured' : ''}`}>
                         {catStories.slice(0, 6).map((story, idx) => (
-                          <Reveal key={story.id} delayMs={idx * 65}>
+                          <Reveal
+                            key={story.id}
+                            variant={idx === 0 && useFeaturedLead ? 'scale' : 'up'}
+                            delayMs={idx * 70}
+                          >
                             <StoryCard
                               lang={lang}
                               story={story}
@@ -951,6 +975,16 @@ export default function App() {
           </span>
         </footer>
       </main>
+
+      {/* PERSISTENT FLOATING MINI AUDIOBOOK BAR */}
+      <MiniAudioBar
+        lang={lang}
+        hidden={Boolean(selectedStory)}
+        onOpenPlayingStory={(storyId) => {
+          const found = stories.find((s) => s.id === storyId);
+          if (found) void handleOpenStory(found);
+        }}
+      />
 
       {/* FLOATING BACK-TO-TOP PILL */}
       {!selectedStory && (

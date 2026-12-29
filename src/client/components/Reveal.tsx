@@ -1,15 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+export type RevealVariant = 'up' | 'scale' | 'slide-right' | 'blur-in' | 'rule-draw';
+
 interface RevealProps {
   children: React.ReactNode;
   delayMs?: number;
+  variant?: RevealVariant;
   className?: string;
 }
 
 /**
- * Lightweight IntersectionObserver scroll-reveal wrapper for smooth editorial entrances.
+ * Editorial scroll choreography wrapper using IntersectionObserver.
+ * Supports directional reveals, soft blur-focus entrances, scale blooms,
+ * and broadsheet ink rule-draw animations.
  */
-export const Reveal: React.FC<RevealProps> = ({ children, delayMs = 0, className = '' }) => {
+export const Reveal: React.FC<RevealProps> = ({
+  children,
+  delayMs = 0,
+  variant = 'up',
+  className = '',
+}) => {
   const ref = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(false);
 
@@ -31,7 +41,7 @@ export const Reveal: React.FC<RevealProps> = ({ children, delayMs = 0, className
           }
         }
       },
-      { threshold: 0.06, rootMargin: '0px 0px -24px 0px' },
+      { threshold: 0.05, rootMargin: '0px 0px -28px 0px' },
     );
 
     observer.observe(el);
@@ -41,8 +51,8 @@ export const Reveal: React.FC<RevealProps> = ({ children, delayMs = 0, className
   return (
     <div
       ref={ref}
-      className={`reveal-block ${visible ? 'is-visible' : ''} ${className}`.trim()}
-      style={delayMs > 0 ? { transitionDelay: `${Math.min(delayMs, 360)}ms` } : undefined}
+      className={`reveal-block reveal-${variant} ${visible ? 'is-visible' : ''} ${className}`.trim()}
+      style={delayMs > 0 ? { transitionDelay: `${Math.min(delayMs, 420)}ms` } : undefined}
     >
       {children}
     </div>
@@ -62,7 +72,13 @@ export function usePageScrollProgress(): { progress: number; scrolled: boolean }
         const scrollTop = window.scrollY || doc.scrollTop || 0;
         const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
         const pct = Math.min(100, Math.max(0, (scrollTop / maxScroll) * 100));
-        setState({ progress: pct, scrolled: scrollTop > 220 });
+        // Expose clamped scroll depth to CSS for subtle masthead parallax without React churn
+        doc.style.setProperty('--scroll-y', `${Math.min(scrollTop, 360)}px`);
+        setState((prev) =>
+          Math.abs(prev.progress - pct) < 0.15 && prev.scrolled === (scrollTop > 220)
+            ? prev
+            : { progress: pct, scrolled: scrollTop > 220 },
+        );
       });
     };
 

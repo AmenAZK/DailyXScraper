@@ -234,6 +234,10 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
   const sources = story.sources || [];
   const studioAudioSrc =
     lang === 'fr' ? story.audioUrlFr || story.audioUrlEn : story.audioUrlEn;
+  const studioChapters =
+    lang === 'fr'
+      ? story.audioChaptersFr || story.audioChaptersEn
+      : story.audioChaptersEn;
 
   const renderVerificationAndSources = () => (
     <>
@@ -501,10 +505,13 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
           {studioAudioSrc && (
             <div style={{ marginBottom: 20 }}>
               <AudioPlayer
+                trackId={`story-${story.id}-${lang}`}
                 src={studioAudioSrc}
                 title={story.headline}
                 subtitle={translateCategoryName(story.category, lang)}
                 lang={lang}
+                storyId={story.id}
+                chapters={studioChapters}
                 estimatedDurationSec={story.audioDurationSec}
                 onEnded={() => {
                   if (focusMode && hasNext) onNext();

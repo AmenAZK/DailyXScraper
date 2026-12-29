@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { Edition, Story } from '../../shared/types.js';
+import { AudioChapter, Edition, Story } from '../../shared/types.js';
 import { DATA_DIR, RuntimeSecrets, ensureDataDir } from '../config.js';
 import { LogFn } from '../scrapers/playwrightScraper.js';
 
@@ -26,7 +26,16 @@ function cleanForSpeech(text: string): string {
     .trim();
 }
 
-function buildStoryScript(story: Story, lang: 'en' | 'fr'): string {
+interface SpokenChapter {
+  title: string;
+  script: string;
+}
+
+/**
+ * Splits a full deep-dive article cleanly into natural audiobook chapters (~1,800-2,400 chars each)
+ * so Gemini TTS NEVER cuts off mid-sentence at ~3:39 AND produces clickable chapter markers!
+ */
+function buildStoryChapters(story: Story, lang: 'en' | 'fr'): SpokenChapter[] {
   const fr = lang === 'fr' ? story.translations?.fr : undefined;
   const headline = fr?.headline || story.headline;
   const dek = fr?.dek || story.dek;
@@ -35,63 +44,129 @@ function buildStoryScript(story: Story, lang: 'en' | 'fr'): string {
   const paragraphs = fr?.bodyParagraphs?.length ? fr.bodyParagraphs : story.bodyParagraphs;
   const deep = fr?.deepAnalysis || story.deepAnalysis;
 
-  const sections: string[] = [];
-  sections.push(headline);
-  if (dek) sections.push(dek);
+  const chapters: SpokenChapter[] = [];
 
+  // Chapter 1: Headline, Context & Opening Report
+  const ch1Parts: string[] = [headline];
+  if (dek) ch1Parts.push(dek);
   if (explainer?.simpleExplanation) {
-    sections.push(
+    ch1Parts.push(
       lang === 'fr'
-        ? `En termes simples : ${explainer.simpleExplanation}`
+        ? `Pour comprendre simplement : ${explainer.simpleExplanation}`
         : `In plain English: ${explainer.simpleExplanation}`,
     );
   }
   if (explainer?.analogy) {
-    sections.push(explainer.analogy);
+    ch1Parts.push(explainer.analogy);
   }
+  const firstHalfBody = paragraphs.slice(0, Math.min(3, paragraphs.length)).join('\n\n');
+  if (firstHalfBody) ch1Parts.push(firstHalfBody);
 
-  // Main deep reporting paragraphs (keep under ~3,200 chars for smooth single-take studio delivery)
-  const mainBody = paragraphs.slice(0, 6).join('\n\n');
-  if (mainBody) sections.push(mainBody);
+  chapters.push({
+    title: lang === 'fr' ? 'Le Dossier & Contexte' : 'The Report & Context',
+    script: cleanForSpeech(ch1Parts.join('\n\n')),
+  });
 
+  // Chapter 2: Full In-Depth Reporting & Why It Matters (if article has 4+ paragraphs)
+  const secondHalfBody = paragraphs.slice(3).join('\n\n');
+  const ch2Parts: string[] = [];
+  if (secondHalfBody) ch2Parts.push(secondHalfBody);
   if (why) {
-    sections.push(
-      lang === 'fr' ? `Pourquoi c'est important : ${why}` : `Why it matters: ${why}`,
+    ch2Parts.push(
+      lang === 'fr' ? `Pourquoi c'est déterminant : ${why}` : `Why this matters: ${why}`,
     );
   }
+  if (deep?.rootCauses?.length) {
+    ch2Parts.push(
+      lang === 'fr'
+        ? `Les causes profondes : ${deep.rootCauses.join(' ')}`
+        : `The root causes behind this shift: ${deep.rootCauses.join(' ')}`,
+    );
+  }
+  if (ch2Parts.length > 0) {
+    chapters.push({
+      title: lang === 'fr' ? 'Analyse & Causes' : 'Deep Dive & Causes',
+      script: cleanForSpeech(ch2Parts.join('\n\n')),
+    });
+  }
 
+  // Chapter 3: Consequences, Cross-Market Ripples & Key Q&A
+  const ch3Parts: string[] = [];
   if (deep?.shortTermConsequences) {
-    sections.push(
+    ch3Parts.push(
       lang === 'fr'
         ? `À court terme : ${deep.shortTermConsequences}`
         : `In the short term: ${deep.shortTermConsequences}`,
     );
   }
-
+  if (deep?.longTermConsequences) {
+    ch3Parts.push(
+      lang === 'fr'
+        ? `À plus long terme : ${deep.longTermConsequences}`
+        : `Over the long term: ${deep.longTermConsequences}`,
+    );
+  }
   if (deep?.marketImpacts?.length) {
-    const topRipples = deep.marketImpacts
-      .slice(0, 2)
+    const ripples = deep.marketImpacts
+      .slice(0, 3)
       .map((m) => `${m.market} : ${m.impact}`)
       .join(' ');
-    sections.push(
+    ch3Parts.push(
       lang === 'fr'
-        ? `Impacts sur les marchés : ${topRipples}`
-        : `Across adjacent markets: ${topRipples}`,
+        ? `Effets domino sur les marchés : ${ripples}`
+        : `How this ripples across other markets: ${ripples}`,
     );
   }
-
   if (deep?.keyQuestions?.length) {
-    const q1 = deep.keyQuestions[0];
-    sections.push(
+    const qaText = deep.keyQuestions
+      .slice(0, 2)
+      .map((q) => `${q.question} ${q.analysis}`)
+      .join(' ');
+    ch3Parts.push(
       lang === 'fr'
-        ? `La question clé à se poser : ${q1.question} ${q1.analysis}`
-        : `The key question to ask: ${q1.question} ${q1.analysis}`,
+        ? `Les questions essentielles à se poser : ${qaText}`
+        : `The key questions worth asking right now: ${qaText}`,
     );
   }
 
-  const joined = sections.map(cleanForSpeech).filter(Boolean).join('\n\n');
-  // Keep script cleanly within Gemini TTS sweet spot (~2.5-3.5 minutes of rich narration)
-  return joined.slice(0, 3600);
+  if (ch3Parts.length > 0) {
+    chapters.push({
+      title: lang === 'fr' ? 'Marchés & Questions Clés' : 'Markets & Key Q&A',
+      script: cleanForSpeech(ch3Parts.join('\n\n')),
+    });
+  }
+
+  // Safety split if any single chapter exceeds 2,400 chars (well below Gemini's single-call audio cap)
+  const finalChapters: SpokenChapter[] = [];
+  for (const ch of chapters) {
+    if (ch.script.length <= 2400) {
+      finalChapters.push(ch);
+      continue;
+    }
+    const sentences = ch.script.match(/[^.!?]+[.!?]+/g) || [ch.script];
+    let buf = '';
+    let partIdx = 1;
+    for (const s of sentences) {
+      if (buf.length > 0 && buf.length + s.length > 2250) {
+        finalChapters.push({
+          title: partIdx === 1 ? ch.title : `${ch.title} (${partIdx})`,
+          script: buf.trim(),
+        });
+        buf = s;
+        partIdx += 1;
+      } else {
+        buf += ` ${s}`;
+      }
+    }
+    if (buf.trim()) {
+      finalChapters.push({
+        title: partIdx === 1 ? ch.title : `${ch.title} (${partIdx})`,
+        script: buf.trim(),
+      });
+    }
+  }
+
+  return finalChapters;
 }
 
 function buildBriefingScript(edition: Edition, stories: Story[], lang: 'en' | 'fr'): string {
@@ -107,12 +182,12 @@ function buildBriefingScript(edition: Edition, stories: Story[], lang: 'en' | 'f
   if (lang === 'fr') {
     return cleanForSpeech(
       `Bienvenue dans The Daily Signal, votre briefing audio du jour. ${title}. ${brief} Voici vos priorités de lecture aujourd'hui. ${topHeadlines.join(' ')}`,
-    ).slice(0, 2400);
+    ).slice(0, 2300);
   }
 
   return cleanForSpeech(
     `Welcome to The Daily Signal, your daily audio briefing. ${title}. ${brief} Here are your top priority stories to read today. ${topHeadlines.join(' ')}`,
-  ).slice(0, 2400);
+  ).slice(0, 2300);
 }
 
 interface TtsAudioPayload {
@@ -132,8 +207,8 @@ async function callGeminiTtsOnce(
   const voiceName = lang === 'fr' ? 'Aoede' : 'Charon';
   const direction =
     lang === 'fr'
-      ? 'Lis ce dossier journalistique à voix haute comme un narrateur de livre audio professionnel, calme, chaleureux et captivant (style France Culture ou Audible), en français naturel et fluide, avec un rythme posé et de courtes pauses entre les paragraphes. Ne rajoute aucun commentaire hors du texte :'
-      : 'Read the following journalism report aloud like a seasoned, warm, calm audiobook narrator (style: The Economist or Audible nonfiction). Use natural broadcast pacing, clear articulation, and subtle pauses between paragraphs. Read only the script verbatim:';
+      ? 'Lis ce passage journalistique à voix haute comme un narrateur de livre audio professionnel, calme, chaleureux et captivant (style France Culture ou Audible), en français naturel et fluide, avec un rythme posé et de courtes pauses. Lis exactement le texte sans ajouter de commentaire :'
+      : 'Read this journalism chapter aloud like a seasoned, warm, calm audiobook narrator (style: The Economist or Audible nonfiction). Use natural broadcast pacing, clear articulation, and subtle pauses between paragraphs. Read only the script verbatim:';
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 90_000);
@@ -197,7 +272,11 @@ async function generateStudioTts(
   lang: 'en' | 'fr',
   apiKey: string,
 ): Promise<TtsAudioPayload> {
-  const models = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts'];
+  const models = [
+    'gemini-3.8-flash-tts',
+    'gemini-3.8-flash-lite-tts',
+    'gemini-2.5-flash-preview-tts',
+  ];
   let lastErr: unknown = null;
 
   for (let i = 0; i < models.length; i++) {
@@ -232,30 +311,76 @@ function wrapPcmAsWav(pcm: Buffer, sampleRate = 24000, channels = 1, bitsPerSamp
   return Buffer.concat([header, pcm]);
 }
 
-function estimateWavDurationSec(wavBuffer: Buffer): number {
-  if (wavBuffer.length < 44) return 0;
-  const byteRate = wavBuffer.readUInt32LE(28) || 48000;
-  const dataBytes = Math.max(0, wavBuffer.length - 44);
-  return Math.max(1, Math.round(dataBytes / byteRate));
+function extractRawPcm24k(payload: TtsAudioPayload): Buffer {
+  const isRawPcm =
+    payload.mimeType.toLowerCase().includes('pcm') ||
+    payload.mimeType.toLowerCase().includes('l16');
+  if (isRawPcm) return payload.buffer;
+
+  // Locate 'data' chunk inside WAV buffer so chapters stitch seamlessly with zero clicks
+  const buf = payload.buffer;
+  if (buf.length > 44 && buf.toString('ascii', 0, 4) === 'RIFF') {
+    let offset = 12;
+    while (offset + 8 <= buf.length) {
+      const chunkId = buf.toString('ascii', offset, offset + 4);
+      const chunkSize = buf.readUInt32LE(offset + 4);
+      if (chunkId === 'data') {
+        return buf.subarray(offset + 8, Math.min(buf.length, offset + 8 + chunkSize));
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    return buf.subarray(44);
+  }
+  return buf;
 }
 
-async function encodeToBroadcastMp3(
-  payload: TtsAudioPayload,
+/**
+ * Stitches multiple chapter audio payloads seamlessly with a 0.6s studio chapter pause,
+ * calculates exact chapter start timestamps, and encodes into broadcast-quality 64kbps MP3!
+ */
+async function stitchChaptersToMp3(
+  chapterPayloads: Array<{ title: string; payload: TtsAudioPayload }>,
   outputBaseName: string,
-): Promise<{ fileName: string; durationSec: number }> {
+): Promise<{ fileName: string; durationSec: number; chapters: AudioChapter[] }> {
   ensureAudioDir();
-  const isRawPcm = payload.mimeType.toLowerCase().includes('pcm') || payload.mimeType.toLowerCase().includes('l16');
-  const wavBuf = isRawPcm ? wrapPcmAsWav(payload.buffer, 24000, 1, 16) : payload.buffer;
-  const durationSec = estimateWavDurationSec(wavBuf);
+
+  const SAMPLE_RATE = 24000;
+  const BYTES_PER_SEC = SAMPLE_RATE * 2; // 16-bit mono
+  const PAUSE_SEC = 0.65;
+  const silenceGap = Buffer.alloc(Math.round(BYTES_PER_SEC * PAUSE_SEC));
+
+  const pcmSegments: Buffer[] = [];
+  const chapters: AudioChapter[] = [];
+  let cursorBytes = 0;
+
+  for (let i = 0; i < chapterPayloads.length; i++) {
+    const item = chapterPayloads[i];
+    chapters.push({
+      title: item.title,
+      startSec: Math.round(cursorBytes / BYTES_PER_SEC),
+    });
+
+    const pcm = extractRawPcm24k(item.payload);
+    pcmSegments.push(pcm);
+    cursorBytes += pcm.length;
+
+    if (i < chapterPayloads.length - 1) {
+      pcmSegments.push(silenceGap);
+      cursorBytes += silenceGap.length;
+    }
+  }
+
+  const combinedPcm = Buffer.concat(pcmSegments);
+  const combinedWav = wrapPcmAsWav(combinedPcm, SAMPLE_RATE, 1, 16);
+  const durationSec = Math.max(1, Math.round(combinedPcm.length / BYTES_PER_SEC));
 
   const tmpWavPath = path.join(AUDIO_DIR, `${outputBaseName}.tmp.wav`);
   const mp3FileName = `${outputBaseName}.mp3`;
   const mp3Path = path.join(AUDIO_DIR, mp3FileName);
 
-  fs.writeFileSync(tmpWavPath, wavBuf);
+  fs.writeFileSync(tmpWavPath, combinedWav);
 
   try {
-    // Broadcast voice warmth + crisp 64kbps mono MP3 (~480 KB per minute)
     await execFileAsync(
       'ffmpeg',
       [
@@ -272,22 +397,21 @@ async function encodeToBroadcastMp3(
         '64k',
         mp3Path,
       ],
-      { timeout: 45_000 },
+      { timeout: 60_000 },
     );
     fs.unlinkSync(tmpWavPath);
-    return { fileName: mp3FileName, durationSec };
+    return { fileName: mp3FileName, durationSec, chapters };
   } catch {
-    // Fallback to WAV cleanly if ffmpeg is unavailable on a machine
     const wavFileName = `${outputBaseName}.wav`;
     const wavPath = path.join(AUDIO_DIR, wavFileName);
     fs.renameSync(tmpWavPath, wavPath);
-    return { fileName: wavFileName, durationSec };
+    return { fileName: wavFileName, durationSec, chapters };
   }
 }
 
 /**
- * Generates studio audiobook MP3 narrations (EN + FR) for the Daily Briefing
- * and top verified stories using Gemini Native TTS ($0 on free tier).
+ * Generates full-length multi-chapter studio audiobook MP3s (EN + FR, ZERO 3:39 cutoff!)
+ * for the Daily Briefing and top verified stories using Gemini Native TTS ($0 on free tier).
  */
 export async function generateEditionAudiobooks(
   edition: Edition,
@@ -312,7 +436,10 @@ export async function generateEditionAudiobooks(
       const script = buildBriefingScript(updatedEdition, updatedStories, lang);
       log(`Narrating Daily Audio Briefing (${lang.toUpperCase()}) with Gemini Studio TTS...`);
       const tts = await generateStudioTts(script, lang, secrets.geminiApiKey);
-      const { fileName, durationSec } = await encodeToBroadcastMp3(tts, baseName);
+      const { fileName, durationSec } = await stitchChaptersToMp3(
+        [{ title: lang === 'fr' ? 'Briefing du Jour' : 'Daily Briefing', payload: tts }],
+        baseName,
+      );
       if (lang === 'en') {
         updatedEdition.audioUrlEn = `./audio/${fileName}`;
         updatedEdition.audioDurationSec = durationSec;
@@ -320,7 +447,7 @@ export async function generateEditionAudiobooks(
         updatedEdition.audioUrlFr = `./audio/${fileName}`;
       }
       log(`Daily Briefing (${lang.toUpperCase()}) ready (${durationSec}s via ${tts.usedModel}).`);
-      await new Promise((r) => setTimeout(r, 1000));
+      await new Promise((r) => setTimeout(r, 900));
     } catch (err) {
       log(
         `Daily Briefing audio (${lang.toUpperCase()}) skipped: ${err instanceof Error ? err.message : String(err)}`,
@@ -328,36 +455,58 @@ export async function generateEditionAudiobooks(
     }
   }
 
-  // 2. Top 6 Verified Stories (EN + FR studio audiobooks)
-  const MAX_AUDIO_STORIES = Math.min(6, updatedStories.length);
+  // 2. Top 5 Verified Stories — Full Multi-Chapter Uncut Audiobooks (EN + FR)
+  const MAX_AUDIO_STORIES = Math.min(5, updatedStories.length);
   for (let i = 0; i < MAX_AUDIO_STORIES; i++) {
     const story = updatedStories[i];
     for (const lang of ['en', 'fr'] as const) {
       if (lang === 'fr' && !story.translations?.fr?.headline) continue;
       const safeId = story.id.replace(/[^a-zA-Z0-9_-]/g, '');
-      const baseName = `${safeId}-${lang}`;
+      const baseName = `${safeId}-full-${lang}`;
       const existingMp3 = path.join(AUDIO_DIR, `${baseName}.mp3`);
 
-      if (fs.existsSync(existingMp3) && fs.statSync(existingMp3).size > 4000) {
+      if (
+        fs.existsSync(existingMp3) &&
+        fs.statSync(existingMp3).size > 8000 &&
+        (lang === 'en' ? story.audioChaptersEn?.length : story.audioChaptersFr?.length)
+      ) {
         if (lang === 'en') story.audioUrlEn = `./audio/${baseName}.mp3`;
         else story.audioUrlFr = `./audio/${baseName}.mp3`;
         continue;
       }
 
       try {
-        const script = buildStoryScript(story, lang);
+        const spokenChapters = buildStoryChapters(story, lang);
         log(
-          `Narrating story #${story.readingRank}/${MAX_AUDIO_STORIES} (${lang.toUpperCase()})...`,
+          `Narrating full uncut audiobook #${story.readingRank}/${MAX_AUDIO_STORIES} (${lang.toUpperCase()}, ${spokenChapters.length} chapters)...`,
         );
-        const tts = await generateStudioTts(script, lang, secrets.geminiApiKey);
-        const { fileName, durationSec } = await encodeToBroadcastMp3(tts, baseName);
+
+        const chapterPayloads: Array<{ title: string; payload: TtsAudioPayload }> = [];
+        for (let c = 0; c < spokenChapters.length; c++) {
+          const ch = spokenChapters[c];
+          const payload = await generateStudioTts(ch.script, lang, secrets.geminiApiKey);
+          chapterPayloads.push({ title: ch.title, payload });
+          if (c < spokenChapters.length - 1) {
+            await new Promise((r) => setTimeout(r, 750));
+          }
+        }
+
+        const { fileName, durationSec, chapters } = await stitchChaptersToMp3(
+          chapterPayloads,
+          baseName,
+        );
         if (lang === 'en') {
           story.audioUrlEn = `./audio/${fileName}`;
           story.audioDurationSec = durationSec;
+          story.audioChaptersEn = chapters;
         } else {
           story.audioUrlFr = `./audio/${fileName}`;
+          story.audioChaptersFr = chapters;
         }
-        await new Promise((r) => setTimeout(r, 1100));
+        log(
+          `Story #${story.readingRank} (${lang.toUpperCase()}) full audiobook ready: ${durationSec}s (${chapters.length} chapters).`,
+        );
+        await new Promise((r) => setTimeout(r, 900));
       } catch (err) {
         log(
           `Story #${story.readingRank} audio (${lang.toUpperCase()}) skipped: ${err instanceof Error ? err.message : String(err)}`,

@@ -6,8 +6,10 @@ import {
   getRecentTweets,
   loadSecrets,
   loadSettings,
+  saveEditionAndStories,
   saveSettings,
 } from './db.js';
+import { generateEditionAudiobooks } from './ai/narrator.js';
 import { rebuildEditionFromStoredTweets, runFullPipeline } from './pipeline.js';
 import { exportStaticWebsite } from './exportStatic.js';
 
@@ -63,18 +65,40 @@ async function main(): Promise<void> {
     const forceRebuild = process.argv.includes('--force-rebuild');
     const latest = getEditionWithStories();
     const storedRealTweets = getRecentTweets(72, false, 50);
-    const missingNewFeatures =
+    const missingEditorialFeatures =
       !latest ||
       latest.stories.length === 0 ||
-      latest.stories.some(
-        (s) => !s.deepAnalysis || !s.translations?.fr?.headline || !s.audioUrlEn,
+      latest.stories.some((s) => !s.deepAnalysis || !s.translations?.fr?.headline);
+
+    const topStories = (latest?.stories || []).slice(0, 5);
+    const missingUncutAudio =
+      topStories.length > 0 &&
+      topStories.some(
+        (s) => !s.audioUrlEn || !s.audioChaptersEn || s.audioChaptersEn.length === 0,
       );
 
-    if (storedRealTweets.length > 0 && (forceRebuild || missingNewFeatures)) {
+    if (storedRealTweets.length > 0 && (forceRebuild || missingEditorialFeatures)) {
       console.log(
-        `[SmartExport] Rebuilding latest edition from ${storedRealTweets.length} cached posts ($0 Apify) to apply latest AI features (Deep Analysis, Schematics, French)...`,
+        `[SmartExport] Rebuilding latest edition from ${storedRealTweets.length} cached posts ($0 Apify) to apply latest AI features (Deep Analysis, Schematics, French, Uncut Audio)...`,
       );
       await rebuildEditionFromStoredTweets();
+    } else if (latest && latest.stories.length > 0 && missingUncutAudio) {
+      console.log(
+        `[SmartExport] Upgrading latest edition (#${latest.editionNumber}) to full uncut multi-chapter studio audiobooks ($0 Apify, keeping existing verified articles)...`,
+      );
+      const secrets = loadSecrets();
+      const narrated = await generateEditionAudiobooks(
+        latest,
+        latest.stories,
+        secrets,
+        (msg) => console.log(`[Narrator] ${msg}`),
+      );
+      saveEditionAndStories(
+        narrated.edition,
+        narrated.publishedStories,
+        latest.rejectedStories || [],
+      );
+      exportStaticWebsite();
     } else {
       console.log('[SmartExport] Cached edition already up to date — exporting new UI bundle directly ($0 Apify, $0 AI).');
       exportStaticWebsite();

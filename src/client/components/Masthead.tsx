@@ -1,7 +1,9 @@
 import React from 'react';
 import {
   Bookmark,
+  Clock,
   Flame,
+  Headphones,
   Languages,
   ListOrdered,
   Play,
@@ -9,6 +11,7 @@ import {
   Search,
   Settings,
   ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import { CategoryDefinition, Edition } from '../../shared/types';
 import {
@@ -40,6 +43,8 @@ interface MastheadProps {
   storyCountsByCategory: Record<string, number>;
   importantCount: number;
   blockedCount: number;
+  audiobookCount: number;
+  totalReadMinutes: number;
   activeView: ActiveView;
   onSelectView: (view: ActiveView) => void;
   onSelectEditionDate: (date: string) => void;
@@ -68,6 +73,8 @@ export const Masthead: React.FC<MastheadProps> = ({
   storyCountsByCategory,
   importantCount,
   blockedCount,
+  audiobookCount,
+  totalReadMinutes,
   activeView,
   onSelectView,
   onSelectEditionDate,
@@ -233,6 +240,37 @@ export const Masthead: React.FC<MastheadProps> = ({
           </div>
         </div>
       </header>
+
+      {currentEdition && (
+        <div className="edition-ribbon">
+          <div className="container edition-ribbon-inner">
+            <div className="edition-ribbon-group">
+              <span className="edition-stat-item">
+                <ShieldCheck size={12} color="var(--accent-success)" />
+                <strong>{currentEdition.storyCount}</strong> {t.verifiedReports}
+              </span>
+              {audiobookCount > 0 && (
+                <span className="edition-stat-item">
+                  <Headphones size={12} color="var(--accent-ai)" />
+                  <strong>{audiobookCount}</strong> {t.audiobooksReady}
+                </span>
+              )}
+              {totalReadMinutes > 0 && (
+                <span className="edition-stat-item">
+                  <Clock size={12} />
+                  <strong>~{totalReadMinutes}</strong> {t.editionReadTime}
+                </span>
+              )}
+            </div>
+            <div className="edition-ribbon-group">
+              <span className="edition-stat-item">
+                <Radio size={12} color="var(--accent-breaking)" />
+                <strong>{currentEdition.tweetCount}</strong> {t.postsAnalyzed}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       <nav className={`section-nav ${isScrolled ? 'is-scrolled' : ''}`} aria-label="Newspaper sections">
         <div className="container section-nav-inner">

@@ -1,6 +1,14 @@
 import React from 'react';
-import { Bookmark, CheckCircle2, Clock, Headphones, Maximize2 } from 'lucide-react';
+import {
+  Bookmark,
+  CheckCircle2,
+  Clock,
+  Headphones,
+  Maximize2,
+  Pause,
+} from 'lucide-react';
 import { Story } from '../../shared/types';
+import { useAudio } from '../AudioContext';
 import {
   Language,
   UI_COPY,
@@ -26,11 +34,20 @@ export const StoryCard: React.FC<StoryCardProps> = ({
   onToggleBookmark,
 }) => {
   const t = UI_COPY[lang];
+  const { track, playing, togglePlayTrack } = useAudio();
   const handles = Array.from(
     new Set((story.sources || []).map((s) => `@${s.authorHandle}`)),
   ).slice(0, 2);
   const tier = priorityTierLabel(story.priorityTier, lang);
   const ver = verificationLabel(story.verificationStatus, lang);
+
+  const audioSrc =
+    lang === 'fr' ? story.audioUrlFr || story.audioUrlEn : story.audioUrlEn;
+  const audioChapters =
+    lang === 'fr'
+      ? story.audioChaptersFr || story.audioChaptersEn
+      : story.audioChaptersEn;
+  const isPlayingThis = Boolean(audioSrc && track?.src === audioSrc && playing);
 
   return (
     <article
@@ -87,19 +104,28 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
             <Clock size={11} /> {story.readTimeMinutes}m
           </span>
-          {(story.audioUrlEn || story.audioUrlFr) && (
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 3,
-                color: 'var(--accent-ai)',
-                fontWeight: 600,
+          {audioSrc && (
+            <button
+              type="button"
+              className={`story-audio-chip ${isPlayingThis ? 'is-playing' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                togglePlayTrack({
+                  id: `story-${story.id}-${lang}`,
+                  src: audioSrc,
+                  title: story.headline,
+                  subtitle: translateCategoryName(story.category, lang),
+                  lang,
+                  storyId: story.id,
+                  chapters: audioChapters,
+                  estimatedDurationSec: story.audioDurationSec,
+                });
               }}
-              title={lang === 'fr' ? 'Livre audio studio disponible' : 'Studio audiobook available'}
+              title={isPlayingThis ? t.pauseAudiobook : t.playAudiobook}
             >
-              <Headphones size={11} /> Audio
-            </span>
+              {isPlayingThis ? <Pause size={10} fill="currentColor" /> : <Headphones size={10} />}
+              {isPlayingThis ? (lang === 'fr' ? 'En cours' : 'Playing') : 'Audio'}
+            </button>
           )}
           <span>•</span>
           <span>
@@ -111,6 +137,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
           <button
+            type="button"
             className="icon-btn-subtle"
             onClick={(e) => {
               e.stopPropagation();
@@ -121,6 +148,7 @@ export const StoryCard: React.FC<StoryCardProps> = ({
             <Maximize2 size={13} />
           </button>
           <button
+            type="button"
             className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
             onClick={(e) => onToggleBookmark(story, e)}
             title={story.bookmarked ? t.savedBtn : t.save}

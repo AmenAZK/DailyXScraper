@@ -36,6 +36,7 @@ export const DailyBriefing: React.FC<DailyBriefingProps> = ({ lang, edition }) =
       {briefingAudioUrl && (
         <div style={{ marginBottom: 16 }}>
           <AudioPlayer
+            trackId={`briefing-${edition.date}-${lang}`}
             src={briefingAudioUrl}
             title={edition.title}
             subtitle={t.deskBriefKicker}

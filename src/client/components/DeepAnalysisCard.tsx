@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { MarketImpactItem, StoryDeepAnalysis } from '../../shared/types';
 import { Language, UI_COPY } from '../i18n';
+import { Reveal } from './Reveal';
 
 interface DeepAnalysisCardProps {
   lang: Language;
@@ -106,15 +107,17 @@ export const DeepAnalysisCard: React.FC<DeepAnalysisCardProps> = ({ lang, analys
             {analysis.marketImpacts.map((m, idx) => {
               const meta = directionMeta(m.direction, lang);
               return (
-                <div key={idx} className="market-ripple-card">
-                  <div className="market-ripple-top">
-                    <strong className="market-ripple-name">{m.market}</strong>
-                    <span className={`badge ${meta.className}`}>
-                      {meta.icon} {meta.label}
-                    </span>
+                <Reveal key={idx} variant="scale" delayMs={idx * 65}>
+                  <div className="market-ripple-card">
+                    <div className="market-ripple-top">
+                      <strong className="market-ripple-name">{m.market}</strong>
+                      <span className={`badge ${meta.className}`}>
+                        {meta.icon} {meta.label}
+                      </span>
+                    </div>
+                    <p className="market-ripple-desc">{m.impact}</p>
                   </div>
-                  <p className="market-ripple-desc">{m.impact}</p>
-                </div>
+                </Reveal>
               );
             })}
           </div>
@@ -129,13 +132,15 @@ export const DeepAnalysisCard: React.FC<DeepAnalysisCardProps> = ({ lang, analys
           </h4>
           <div className="qa-stack">
             {analysis.keyQuestions.map((qa, idx) => (
-              <div key={idx} className="qa-card">
-                <div className="qa-question">
-                  <span className="qa-num">Q{idx + 1}</span>
-                  <span>{qa.question}</span>
+              <Reveal key={idx} variant="slide-right" delayMs={idx * 70}>
+                <div className="qa-card">
+                  <div className="qa-question">
+                    <span className="qa-num">Q{idx + 1}</span>
+                    <span>{qa.question}</span>
+                  </div>
+                  <p className="qa-answer">{qa.analysis}</p>
                 </div>
-                <p className="qa-answer">{qa.analysis}</p>
-              </div>
+              </Reveal>
             ))}
           </div>
         </div>
