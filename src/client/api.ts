@@ -46,7 +46,9 @@ export function isStaticMode(): boolean {
 async function tryLoadStaticBundle(): Promise<StaticBundle | null> {
   if (cachedStaticBundle) return cachedStaticBundle;
   if (!staticBundlePromise) {
-    staticBundlePromise = fetch('./static-bundle.json')
+    staticBundlePromise = fetch(`./static-bundle.json?t=${Math.floor(Date.now() / 60_000)}`, {
+      cache: 'no-cache',
+    })
       .then(async (res) => {
         if (!res.ok) return null;
         const bundle = (await res.json()) as StaticBundle;

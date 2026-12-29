@@ -1,6 +1,6 @@
 import { loginToXInteractive } from './scrapers/playwrightScraper.js';
 import { syncFollowingViaApify } from './scrapers/apifyScraper.js';
-import { loadSecrets, loadSettings, saveSettings } from './db.js';
+import { closeDbCleanly, loadSecrets, loadSettings, saveSettings } from './db.js';
 import { runFullPipeline } from './pipeline.js';
 import { exportStaticWebsite } from './exportStatic.js';
 
@@ -34,12 +34,14 @@ async function main(): Promise<void> {
     console.log(
       `\nSynced ${handles.length} followed accounts from @${handle} (est. cost $${estimatedCostUsd.toFixed(4)}).`,
     );
+    closeDbCleanly();
     process.exit(0);
   }
 
   if (command === 'run' || command === 'scrape') {
     const result = await runFullPipeline('cli');
     console.log('\nPipeline complete:', JSON.stringify(result, null, 2));
+    closeDbCleanly();
     process.exit(0);
   }
 
@@ -50,6 +52,7 @@ async function main(): Promise<void> {
         `Editions: ${res.editionCount}, Stories: ${res.storyCount}\n` +
         `Deploy this folder directly to Vercel, Netlify, Cloudflare Pages, or GitHub Pages.`,
     );
+    closeDbCleanly();
     process.exit(0);
   }
 

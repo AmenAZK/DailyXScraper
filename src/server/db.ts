@@ -30,6 +30,21 @@ export function getDb(): DatabaseSync {
   return db;
 }
 
+export function closeDbCleanly(): void {
+  if (!dbInstance) return;
+  try {
+    dbInstance.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // Ignore if already closed
+  }
+  try {
+    dbInstance.close();
+  } catch {
+    // Ignore
+  }
+  dbInstance = null;
+}
+
 function initializeSchema(db: DatabaseSync): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS settings (
