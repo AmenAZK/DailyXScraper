@@ -1,0 +1,90 @@
+name: The Daily Signal — 24/7 Cloud Scrape & Publish
+
+on:
+  schedule:
+    # Runs automatically every 6 hours in the cloud (00:00, 06:00, 12:00, 18:00 UTC)
+    # 4 runs/day x 100 posts = 400 posts/day (~$4.32/mo inside Apify $5 Free Tier)
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      sync_following:
+        description: 'Also refresh your X Following list before scraping (costs ~$0.06)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: daily-signal-pages
+  cancel-in-progress: false
+
+jobs:
+  scrape-and-publish:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Restore SQLite archive cache (keeps past daily editions & deduplicated tweets)
+        uses: actions/cache@v4
+        with:
+          path: data/
+          key: daily-signal-db-${{ github.run_id }}
+          restore-keys: |
+            daily-signal-db-
+
+      - name: Build journalism app & server
+        run: npm run build
+
+      - name: Sync your public X Following list (on first run or when requested)
+        if: ${{ vars.APIFY_MY_HANDLE != '' && (inputs.sync_following == true || hashFiles('data/daily-signal.db') == '') }}
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          APIFY_MY_HANDLE: ${{ vars.APIFY_MY_HANDLE }}
+        run: node dist-server/server/cli.js sync-following "${{ vars.APIFY_MY_HANDLE }}"
+
+      - name: Scrape X (100 posts), Clean, Rank, AI Write, Fact-Check & Auto-Export
+        env:
+          SCRAPER_MODE: apify
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          APIFY_MAX_ITEMS: '100'
+          APIFY_MY_HANDLE: ${{ vars.APIFY_MY_HANDLE }}
+          APIFY_PERSONAL_ONLY: ${{ vars.APIFY_PERSONAL_ONLY || 'false' }}
+          AI_PROVIDER: auto
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL || 'gpt-4o-mini' }}
+          OPENAI_BASE_URL: ${{ vars.OPENAI_BASE_URL || 'https://api.openai.com/v1' }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ENABLE_FACT_CHECK_GATE: 'true'
+          STRICT_FACT_CHECK: 'true'
+          AUTO_EXPORT_STATIC: 'true'
+        run: node dist-server/server/cli.js run
+
+      - name: Setup GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload static journalism broadsheet (dist-static/)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-static
+
+      - name: Deploy live journalism website to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,270 @@
+import path from 'node:path';
+import fs from 'node:fs';
+import dotenv from 'dotenv';
+import {
+  AIProviderMode,
+  ApifyCostEstimate,
+  BeatPresets,
+  BotSettings,
+  DEFAULT_CATEGORIES,
+  ScraperMode,
+} from '../shared/types.js';
+
+export const CURATED_BEAT_FEEDS: Record<
+  keyof BeatPresets,
+  { label: string; handles: string[]; searchTerms: string[] }
+> = {
+  ai: {
+    label: 'AI Industry & Research',
+    handles: [
+      'OpenAI',
+      'AnthropicAI',
+      'GoogleDeepMind',
+      'xai',
+      'sama',
+      'karpathy',
+      'ylecun',
+      'DrJimFan',
+      'demishassabis',
+      'huggingface',
+      'swyx',
+      'AravSrinivas',
+    ],
+    searchTerms: [
+      '(OpenAI OR Anthropic OR DeepSeek OR Gemini OR Claude OR NVIDIA OR "open weights" OR "AI agent") min_faves:350 lang:en',
+    ],
+  },
+  economics: {
+    label: 'Economics & Markets',
+    handles: [
+      'KobeissiLetter',
+      'NickTimiraos',
+      'unusual_whales',
+      'FT',
+      'business',
+      'WSJ',
+      'elerianm',
+    ],
+    searchTerms: [
+      '(Fed OR inflation OR tariffs OR GDP OR recession OR treasury OR earnings OR IPO) min_faves:300 lang:en',
+    ],
+  },
+  geopolitics: {
+    label: 'Geopolitics & World',
+    handles: [
+      'Reuters',
+      'Osinttechnical',
+      'Faytuks',
+      'ianbremmer',
+      'Conflicts',
+      'disclosetv',
+    ],
+    searchTerms: [
+      '(geopolitics OR sanctions OR ceasefire OR NATO OR summit OR elections OR trade war) min_faves:350 lang:en',
+    ],
+  },
+  internetCulture: {
+    label: 'Internet Culture & Viral Slop',
+    handles: ['Dexerto', 'DramaAlert', 'FearedBuck', 'kirawontmiss'],
+    searchTerms: [
+      '(clavicular OR sneako OR "Kick streamer" OR "Twitch drama" OR "YouTube drama" OR "viral clip") min_faves:250 lang:en',
+    ],
+  },
+};
+
+dotenv.config();
+
+export const PROJECT_ROOT = process.cwd();
+export const DATA_DIR = path.join(PROJECT_ROOT, 'data');
+export const DB_PATH = path.join(DATA_DIR, 'daily-signal.db');
+export const PLAYWRIGHT_PROFILE_DIR = path.join(DATA_DIR, 'playwright-profile');
+export const PLAYWRIGHT_SESSION_MARKER = path.join(DATA_DIR, 'playwright-session.json');
+
+export function ensureDataDir(): void {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+export const PORT = Number(process.env.PORT || 3847);
+
+function parseCsvList(value: string | undefined, fallback: string[]): string[] {
+  if (!value || !value.trim()) return fallback;
+  return value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parsePipeList(value: string | undefined, fallback: string[]): string[] {
+  if (!value || !value.trim()) return fallback;
+  return value
+    .split('||')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseScraperMode(val: string | undefined): ScraperMode {
+  if (val === 'apify' || val === 'both' || val === 'playwright') return val;
+  return 'apify';
+}
+
+function parseAiProvider(val: string | undefined): AIProviderMode {
+  if (
+    val === 'auto' ||
+    val === 'gemini' ||
+    val === 'openai' ||
+    val === 'anthropic' ||
+    val === 'ollama' ||
+    val === 'heuristic'
+  ) {
+    return val;
+  }
+  return 'auto';
+}
+
+function parseTabs(val: string | undefined): ('following' | 'for_you')[] {
+  const parts = parseCsvList(val, ['following', 'for_you']);
+  const valid = parts.filter(
+    (p): p is 'following' | 'for_you' => p === 'following' || p === 'for_you',
+  );
+  return valid.length > 0 ? valid : ['following', 'for_you'];
+}
+
+export function getDefaultSettings(): BotSettings {
+  return {
+    publicationName: process.env.PUBLICATION_NAME || 'The Daily Signal',
+    publicationTagline:
+      process.env.PUBLICATION_TAGLINE || 'Automated X Intelligence & AI Journalism Desk',
+    scraperMode: parseScraperMode(process.env.SCRAPER_MODE),
+    playwrightHeadless: process.env.PLAYWRIGHT_HEADLESS !== 'false',
+    playwrightTabs: parseTabs(process.env.PLAYWRIGHT_TABS),
+    playwrightMaxTweets: Math.max(20, Number(process.env.PLAYWRIGHT_MAX_TWEETS || 120)),
+    playwrightScrollRounds: Math.max(3, Number(process.env.PLAYWRIGHT_SCROLL_ROUNDS || 18)),
+    playwrightListUrls: parseCsvList(process.env.PLAYWRIGHT_LIST_URLS, []),
+    apifyActorId: process.env.APIFY_ACTOR_ID || 'altimis/scweet',
+    apifyMaxItems: Math.max(100, Number(process.env.APIFY_MAX_ITEMS || 100)),
+    apifyMyHandle: (process.env.APIFY_MY_HANDLE || '').replace(/^@/, '').trim(),
+    apifyPersonalOnly: process.env.APIFY_PERSONAL_ONLY === 'true',
+    apifyUrls: parseCsvList(process.env.APIFY_URLS, [
+      ...CURATED_BEAT_FEEDS.ai.handles,
+      ...CURATED_BEAT_FEEDS.economics.handles.slice(0, 4),
+      ...CURATED_BEAT_FEEDS.geopolitics.handles.slice(0, 4),
+      ...CURATED_BEAT_FEEDS.internetCulture.handles.slice(0, 3),
+    ]),
+    apifySearchTerms: parsePipeList(process.env.APIFY_SEARCH_TERMS, [
+      ...CURATED_BEAT_FEEDS.ai.searchTerms,
+      ...CURATED_BEAT_FEEDS.economics.searchTerms,
+      ...CURATED_BEAT_FEEDS.geopolitics.searchTerms,
+      ...CURATED_BEAT_FEEDS.internetCulture.searchTerms,
+    ]),
+    beatPresets: {
+      ai: true,
+      economics: true,
+      geopolitics: true,
+      internetCulture: true,
+    },
+    enableFactCheckGate: process.env.ENABLE_FACT_CHECK_GATE !== 'false',
+    strictFactCheck: process.env.STRICT_FACT_CHECK !== 'false',
+    schedulerEnabled: process.env.SCHEDULER_ENABLED !== 'false',
+    scrapeCron: process.env.SCRAPE_CRON || '0 */6 * * *',
+    autoExportStatic: process.env.AUTO_EXPORT_STATIC !== 'false',
+    aiProvider: parseAiProvider(process.env.AI_PROVIDER),
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+    openaiBaseUrl: process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1',
+    anthropicModel: process.env.ANTHROPIC_MODEL || 'claude-sonnet-4-20250514',
+    ollamaBaseUrl: process.env.OLLAMA_BASE_URL || 'http://localhost:11434',
+    ollamaModel: process.env.OLLAMA_MODEL || 'llama3.1',
+    editorialFocus:
+      process.env.EDITORIAL_FOCUS ||
+      'AI industry, frontier models, AI agents, research, economics & macro markets, geopolitics & world affairs, and major viral English internet culture/drama',
+    categories: DEFAULT_CATEGORIES,
+    lookbackHours: 24,
+  };
+}
+
+export interface RuntimeSecrets {
+  apifyToken: string;
+  geminiApiKey: string;
+  openaiApiKey: string;
+  anthropicApiKey: string;
+}
+
+export function getEnvSecrets(): RuntimeSecrets {
+  return {
+    apifyToken: process.env.APIFY_TOKEN?.trim() || '',
+    geminiApiKey: process.env.GEMINI_API_KEY?.trim() || '',
+    openaiApiKey: process.env.OPENAI_API_KEY?.trim() || '',
+    anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || '',
+  };
+}
+
+export function estimateRunsPerDayFromCron(cronExpr: string): number {
+  const parts = cronExpr.trim().split(/\s+/);
+  if (parts.length < 5) return 6;
+  const [minPart, hourPart] = parts;
+
+  // e.g. "*/30 * * * *"
+  if (minPart.startsWith('*/') && hourPart === '*') {
+    const step = Math.max(1, Number(minPart.slice(2)) || 60);
+    return (24 * 60) / step;
+  }
+  // e.g. "0 */4 * * *"
+  if (hourPart.startsWith('*/')) {
+    const step = Math.max(1, Number(hourPart.slice(2)) || 4);
+    return 24 / step;
+  }
+  if (hourPart === '*') {
+    return 24;
+  }
+  if (hourPart.includes(',')) {
+    return hourPart.split(',').filter(Boolean).length;
+  }
+  return 1;
+}
+
+export function calculateApifyCostEstimate(
+  actorId: string,
+  maxItems: number,
+  cronExpr: string,
+): ApifyCostEstimate {
+  // Pricing verified from Apify Store for altimis/scweet (FREE tier):
+  // Actor Start = $0.006, Result Row = $0.0003 ($0.30 / 1,000 rows), min max_items = 100
+  const pricePerStartUsd = 0.006;
+  const pricePerRowUsd = 0.0003;
+  const effectiveMaxItems = Math.max(100, Math.round(maxItems || 100));
+  const runsPerDay = estimateRunsPerDayFromCron(cronExpr);
+  const costPerRunUsd = Number(
+    (pricePerStartUsd + effectiveMaxItems * pricePerRowUsd).toFixed(4),
+  );
+  const dailyCostUsd = Number((costPerRunUsd * runsPerDay).toFixed(3));
+  const monthlyCostUsd = Number((dailyCostUsd * 30).toFixed(2));
+  const freeTierCreditUsd = 5;
+
+  return {
+    actorId,
+    pricePerStartUsd,
+    pricePerRowUsd,
+    effectiveMaxItems,
+    runsPerDay,
+    costPerRunUsd,
+    dailyCostUsd,
+    monthlyCostUsd,
+    fitsInFreeTier: monthlyCostUsd <= freeTierCreditUsd,
+    freeTierCreditUsd,
+  };
+}
+
+export function hasPlaywrightSession(): boolean {
+  if (fs.existsSync(PLAYWRIGHT_SESSION_MARKER)) return true;
+  if (fs.existsSync(PLAYWRIGHT_PROFILE_DIR)) {
+    try {
+      const files = fs.readdirSync(PLAYWRIGHT_PROFILE_DIR);
+      return files.length > 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}

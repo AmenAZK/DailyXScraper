@@ -1,0 +1,588 @@
+import crypto from 'node:crypto';
+import {
+  BotSettings,
+  Edition,
+  PriorityTier,
+  RawTweet,
+  Story,
+  UrgencyLevel,
+} from '../../shared/types.js';
+import { RuntimeSecrets } from '../config.js';
+import { cleanAndRankTweets, type CleaningReport } from '../pipeline/cleaner.js';
+import { LogFn } from '../scrapers/playwrightScraper.js';
+import { generateStructuredJson } from './llmClient.js';
+
+export { cleanAndRankTweets, type CleaningReport };
+
+const AI_PRIORITY_KEYWORDS = [
+  'ai',
+  'llm',
+  'gpt',
+  'openai',
+  'anthropic',
+  'claude',
+  'gemini',
+  'deepmind',
+  'deepseek',
+  'llama',
+  'qwen',
+  'mistral',
+  'xai',
+  'grok',
+  'nvidia',
+  'cuda',
+  'tpu',
+  'gpu',
+  'agent',
+  'agentic',
+  'open weights',
+  'open-weight',
+  'open source',
+  'benchmark',
+  'reasoning',
+  'inference',
+  'rlhf',
+  'transformer',
+  'diffusion',
+  'multimodal',
+  'robotics',
+  'embodied',
+  'alignment',
+  'interpretability',
+  'arxiv',
+  'agi',
+  'mcp',
+  'cursor',
+  'copilot',
+  'coding model',
+  'fine-tune',
+  'quantization',
+  'datacent',
+  'data center',
+];
+
+function slugify(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 72);
+}
+
+function estimateReadMinutes(paragraphs: string[]): number {
+  const words = paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.min(8, Math.ceil(words / 180)));
+}
+
+export function scoreAndFilterTweets(
+  tweets: RawTweet[],
+  settings: BotSettings,
+): CleaningReport {
+  return cleanAndRankTweets(tweets, settings);
+}
+
+interface LlmStoryOutput {
+  headline: string;
+  dek: string;
+  summary: string;
+  bodyParagraphs: string[];
+  whyItMatters: string;
+  keyPoints: string[];
+  category: string;
+  isImportant: boolean;
+  importanceScore: number;
+  priorityTier?: PriorityTier;
+  priorityReason?: string;
+  urgency: UrgencyLevel;
+  tags: string[];
+  sourceTweetIds: string[];
+}
+
+function inferPriorityTier(importanceScore: number, isImportant: boolean, urgency: UrgencyLevel): PriorityTier {
+  if (urgency === 'breaking' || importanceScore >= 90) return 'must_read';
+  if (isImportant || importanceScore >= 80) return 'should_read';
+  if (importanceScore >= 65) return 'worth_scanning';
+  return 'optional';
+}
+
+function defaultPriorityReason(tier: PriorityTier, category: string, score: number): string {
+  if (tier === 'must_read') {
+    return `Top priority (${score}/100): Major ${category} development worth reading in full right away.`;
+  }
+  if (tier === 'should_read') {
+    return `Important to go through (${score}/100): High-signal update shaping today's ${category} conversation.`;
+  }
+  if (tier === 'worth_scanning') {
+    return `Worth scanning (${score}/100): Useful ${category} context—skim takeaways unless you track this niche closely.`;
+  }
+  return `Optional digest (${score}/100): Lower-urgency ${category} item you can skip when short on time.`;
+}
+
+interface LlmEditionOutput {
+  editionTitle: string;
+  executiveBrief: string;
+  topThemes: string[];
+  editorialNote: string;
+  stories: LlmStoryOutput[];
+}
+
+function classifyCategoryHeuristic(text: string, categories: string[]): string {
+  const lower = text.toLowerCase();
+  const has = (name: string) =>
+    categories.find((c) => c.toLowerCase() === name.toLowerCase());
+
+  if (
+    /\b(clavicular|sneako|kick streamer|twitch|streamer|drama|youtuber|viral clip|podcast|beef|cancel|cancelled|influencer|slop|adin ross|mrbeast|xqc|kai cenat|asmon|destiny|hasan|meme)\b/i.test(
+      lower,
+    )
+  ) {
+    return has('Internet Culture & Viral') || categories[categories.length - 1];
+  }
+  if (
+    /\b(geopolit|sanction|ceasefire|nato|missile|ukraine|russia|china|taiwan|iran|israel|gaza|pentagon|diplomac|tariff|border|election|summit|military|treaty|grid|nuclear|energy|parliament|prime minister|president)\b/i.test(
+      lower,
+    )
+  ) {
+    return has('Geopolitics & World') || categories[categories.length - 1];
+  }
+  if (
+    /\b(fed |federal reserve|inflation|cpi|gdp|recession|treasury|yield|stocks|s&p|nasdaq|earnings|funding|raised|valuation|series [a-d]|acquir|ipo|revenue|arr|enterprise|sec |antitrust|economy|economic|market|markets|billion|million|startup)\b/i.test(
+      lower,
+    )
+  ) {
+    return has('Economics & Markets') || categories[0];
+  }
+  if (
+    /\b(arxiv|paper|benchmark|weights|quantiz|interpretability|github|open-source|open source|eval|dataset|cuda|kernel|rlhf|programming|compiler|v\d+\.\d+)\b/i.test(
+      lower,
+    )
+  ) {
+    return has('Research & Engineering') || categories[0];
+  }
+  if (
+    /\b(openai|anthropic|claude|gemini|deepmind|deepseek|xai|grok|llm|ai agent|agentic|agi|nvidia|gpu|model release|robotics|frontier model|chatgpt|ai )\b/i.test(
+      lower,
+    )
+  ) {
+    return has('AI Industry') || categories[0];
+  }
+  return has('AI Industry') || categories[0];
+}
+
+function buildHeadlineFromTweet(t: RawTweet): string {
+  const cleaned = t.text
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/^[\p{Emoji_Presentation}\p{Extended_Pictographic}\s]+/gu, '')
+    .replace(/^(JUST IN|BREAKING|ALERT|UPDATE)\s*[:\-–—]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const firstSentence = cleaned.split(/(?<=[.!?])\s+/)[0] || cleaned;
+  const trimmed =
+    firstSentence.length > 108 ? `${firstSentence.slice(0, 105).trim()}...` : firstSentence;
+  if (trimmed.length < 25) {
+    return `@${t.authorHandle} highlights key update: ${cleaned.slice(0, 90)}`;
+  }
+  return trimmed;
+}
+
+/**
+ * Deterministic fallback journalism builder when no LLM key is configured yet.
+ * Clusters overlapping tweets by shared salient terms and formats a crisp edition.
+ */
+function buildHeuristicEdition(
+  tweets: RawTweet[],
+  editionDate: string,
+  editionNumber: number,
+  settings: BotSettings,
+  fallbackReason?: string,
+): { edition: Edition; stories: Story[] } {
+  const now = new Date().toISOString();
+  const categoryNames = settings.categories.map((c) => c.name);
+
+  // Simple lexical clustering of similar tweets
+  const clusters: RawTweet[][] = [];
+  const tokenize = (s: string) =>
+    new Set(
+      s
+        .toLowerCase()
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 5),
+    );
+
+  for (const tweet of tweets.slice(0, 40)) {
+    const tokens = tokenize(tweet.text);
+    let placed = false;
+    for (const cluster of clusters) {
+      if (cluster.length >= 4) continue;
+      const anchorTokens = tokenize(cluster[0].text);
+      let overlap = 0;
+      for (const tok of tokens) {
+        if (anchorTokens.has(tok)) overlap += 1;
+      }
+      if (overlap >= 3) {
+        cluster.push(tweet);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) clusters.push([tweet]);
+  }
+
+  const stories: Story[] = clusters.slice(0, 14).map((cluster, idx) => {
+    const lead = cluster[0];
+    const combinedText = cluster.map((c) => c.text).join(' ');
+    const category = classifyCategoryHeuristic(combinedText, categoryNames);
+    const maxScore = Math.max(...cluster.map((c) => c.preScore));
+    const importanceScore = Math.min(98, Math.max(48, Math.round(maxScore + (cluster.length - 1) * 4)));
+    const isImportant = idx < 3 || importanceScore >= 85;
+    const urgency: UrgencyLevel =
+      idx === 0 && importanceScore >= 82
+        ? 'breaking'
+        : isImportant
+          ? 'high'
+          : importanceScore >= 65
+            ? 'standard'
+            : 'digest';
+
+    const headline = buildHeadlineFromTweet(lead);
+    const handles = Array.from(new Set(cluster.map((c) => `@${c.authorHandle}`)));
+
+    const bodyParagraphs = cluster.map((c) => {
+      const clean = c.text.replace(/\s+/g, ' ').trim();
+      const engagementBits: string[] = [];
+      if (c.likes > 0) engagementBits.push(`${c.likes.toLocaleString()} likes`);
+      if (c.reposts > 0) engagementBits.push(`${c.reposts.toLocaleString()} reposts`);
+      const metricText =
+        engagementBits.length > 0 ? ` (${engagementBits.join(', ')})` : '';
+      return `@${c.authorHandle} (${c.authorName}) posted on X${metricText}: "${clean}"`;
+    });
+
+    const summary =
+      cluster.length > 1
+        ? `Reported across ${cluster.length} X posts led by ${handles.slice(0, 3).join(', ')}. ${lead.text.replace(/https?:\/\/\S+/g, '').slice(0, 175).trim()}`
+        : `@${lead.authorHandle} shared a notable update in ${category}: ${lead.text.replace(/https?:\/\/\S+/g, '').slice(0, 185).trim()}`;
+
+    const keyPoints = cluster.slice(0, 3).map((c) => {
+      const snippet = c.text.replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim();
+      return `@${c.authorHandle}: ${snippet.length > 125 ? `${snippet.slice(0, 122)}...` : snippet}`;
+    });
+
+    const tags = Array.from(
+      new Set(
+        AI_PRIORITY_KEYWORDS.filter((kw) => combinedText.toLowerCase().includes(kw))
+          .slice(0, 4)
+          .map((kw) => kw.toUpperCase().length <= 4 ? kw.toUpperCase() : kw[0].toUpperCase() + kw.slice(1)),
+      ),
+    );
+    if (tags.length === 0) tags.push(category);
+
+    const priorityTier = inferPriorityTier(importanceScore, isImportant, urgency);
+    const priorityReason = defaultPriorityReason(priorityTier, category, importanceScore);
+
+    return {
+      id: `story-${editionDate}-${crypto.randomBytes(4).toString('hex')}`,
+      editionDate,
+      slug: slugify(headline) || `story-${idx + 1}`,
+      headline,
+      dek: `Synthesized from ${cluster.length} X ${cluster.length === 1 ? 'post' : 'posts'} by ${handles.slice(0, 3).join(', ')}.`,
+      summary,
+      bodyParagraphs,
+      whyItMatters: `Flagged with an importance score of ${importanceScore}/100 based on engagement velocity, author signal, and relevance to ${category}. Connect a Gemini, OpenAI, Anthropic, or Ollama model in Newsroom Setup for full narrative journalism synthesis.`,
+      keyPoints,
+      category,
+      isImportant,
+      importanceScore,
+      readingRank: idx + 1,
+      priorityTier,
+      priorityReason,
+      urgency,
+      tags,
+      readTimeMinutes: estimateReadMinutes(bodyParagraphs),
+      sourceTweetIds: cluster.map((c) => c.id),
+      verificationStatus: 'developing' as const,
+      verificationConfidence: 60,
+      verificationSummary: 'Pending reverse-search verification.',
+      verificationQuery: '',
+      verificationSources: [],
+      isPublished: true,
+      bookmarked: false,
+      isRead: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+  })
+    .sort((a, b) => b.importanceScore - a.importanceScore)
+    .map((s, rankIdx) => ({ ...s, readingRank: rankIdx + 1 }));
+
+  const topCategories = Array.from(new Set(stories.slice(0, 5).map((s) => s.category)));
+  const edition: Edition = {
+    date: editionDate,
+    editionNumber,
+    title: stories[0]
+      ? `${stories[0].headline.slice(0, 78)}${stories[0].headline.length > 78 ? '...' : ''}`
+      : `Daily Dispatch — ${editionDate}`,
+    executiveBrief: `Compiled ${stories.length} stories from ${tweets.length} high-signal posts across your X wire, led by ${stories.filter((s) => s.isImportant).length} priority developments across ${topCategories.join(', ')}.`,
+    topThemes: topCategories.slice(0, 3).map((cat) => `${cat} Updates`),
+    editorialNote:
+      fallbackReason ||
+      'Generated with built-in Heuristic Editor. Add a Gemini, OpenAI, Anthropic, or local Ollama configuration in Newsroom Setup for full AI-authored journalism articles.',
+    isDemo: false,
+    storyCount: stories.length,
+    importantCount: stories.filter((s) => s.isImportant).length,
+    tweetCount: tweets.length,
+    aiProviderUsed: 'heuristic',
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  return { edition, stories };
+}
+
+export async function generateJournalismEdition(
+  tweets: RawTweet[],
+  editionDate: string,
+  editionNumber: number,
+  settings: BotSettings,
+  secrets: RuntimeSecrets,
+  log: LogFn,
+): Promise<{ edition: Edition; stories: Story[]; providerUsed: string }> {
+  if (tweets.length === 0) {
+    throw new Error('No high-signal tweets available to build an edition.');
+  }
+
+  const categoryList = settings.categories
+    .map((c) => `- "${c.name}": ${c.description}`)
+    .join('\n');
+
+  const validCategoryNames = new Set(settings.categories.map((c) => c.name));
+  const fallbackCategory = settings.categories[0]?.name || 'AI Industry';
+
+  const tweetIndex = tweets.slice(0, 50).map((t) => ({
+    id: t.id,
+    handle: `@${t.authorHandle}`,
+    author: t.authorName,
+    verified: t.authorVerified,
+    postedAt: t.postedAt,
+    channel: t.sourceChannel,
+    metrics: {
+      likes: t.likes,
+      reposts: t.reposts,
+      bookmarks: t.bookmarks,
+      views: t.views,
+    },
+    preScore: t.preScore,
+    text: t.text.slice(0, 650),
+    quoted: t.quotedText ? `${t.quotedAuthor || ''}: ${t.quotedText.slice(0, 260)}` : undefined,
+    links: t.externalUrls.slice(0, 2),
+  }));
+
+  const systemPrompt = `You are the Managing Editor and Lead Technology Journalist of "${settings.publicationName}", an elite digital broadsheet newspaper modeled after the Financial Times, The Information, and Stratechery.
+
+Your mission: Turn raw posts scraped from the reader's X (Twitter) feed into crisp, authoritative, noise-free daily journalism.
+
+EDITORIAL STANDARDS:
+1. FOCUS & PRIORITY: The reader primarily tracks: ${settings.editorialFocus}. Prioritize major AI industry breakthroughs, frontier model launches, research, agent tooling, compute/chips, and startup moves — while also covering major non-AI trending stories from the feed so they stay informed on everything important.
+2. CLUSTER RELATED POSTS: If multiple tweets discuss the same release, event, paper, or debate, merge them into ONE comprehensive multi-source story citing all relevant tweet IDs! Never create duplicate stories about the same event.
+3. FILTER NOISE: Completely ignore memes, vague engagement bait, self-promo fluff, or low-substance banter.
+4. PRIORITY RANKING & IMPORTANT TIER: Rank EVERY story cleanly from MOST important (score 95-100) down to LEAST important (score 40-65). Assign each story a "priorityTier" telling the reader explicitly how urgently to read it:
+   - "must_read": Top 1-3 truly pivotal, must-read-first stories today (score 88-100, isImportant: true, urgency: "breaking" or "high")
+   - "should_read": Next 2-4 important stories worth going through carefully (score 78-87, isImportant: true, urgency: "high")
+   - "worth_scanning": Solid updates worth skimming the takeaways (score 62-77, isImportant: false, urgency: "standard")
+   - "optional": Lower-priority interesting items safe to skip if busy (score 40-61, isImportant: false, urgency: "digest")
+   Also write a crisp 1-sentence "priorityReason" directly advising the reader WHY this story is a priority to read now (or why a quick skim is enough).
+5. CATEGORIES: Assign EVERY story to EXACTLY ONE of these categories:
+${categoryList}
+6. FACTUAL ATTRIBUTION: Only report facts supported by the provided tweets. Attribute statements accurately to @handles. Clearly distinguish confirmed announcements from rumors, opinions, or commentary.
+7. JOURNALISTIC TONE: Crisp broadsheet headlines (no clickbait, no emojis in headlines), tight subheads ("dek"), 2-4 clean reporting paragraphs per story, an analytical "whyItMatters" insight, and 2-4 sharp bullet "keyPoints".
+
+Respond ONLY with valid JSON matching this exact schema:
+{
+  "editionTitle": "Short punchy broadsheet banner title for today's edition (max 95 chars)",
+  "executiveBrief": "A cohesive 3-4 sentence 60-second briefing summarizing the day's biggest developments across AI and trending topics.",
+  "topThemes": ["Theme 1 (3-6 words)", "Theme 2", "Theme 3"],
+  "editorialNote": "One concise sentence on today's feed signal volume and editorial curation.",
+  "stories": [
+    {
+      "headline": "Broadsheet headline without emojis",
+      "dek": "1-2 sentence editorial subhead",
+      "summary": "2 concise sentences for front-page card preview",
+      "bodyParagraphs": ["Paragraph 1...", "Paragraph 2...", "Paragraph 3..."],
+      "whyItMatters": "1-2 sentence sharp analytical takeaway",
+      "keyPoints": ["Bullet 1", "Bullet 2", "Bullet 3"],
+      "category": "Exact category name from the allowed list",
+      "isImportant": true,
+      "importanceScore": 95,
+      "priorityTier": "must_read",
+      "priorityReason": "Read #1 today: major frontier release that directly shifts how AI agents run in production.",
+      "urgency": "breaking",
+      "tags": ["Tag1", "Tag2", "Tag3"],
+      "sourceTweetIds": ["exact_tweet_id_1", "exact_tweet_id_2"]
+    }
+  ]
+}`;
+
+  const userPrompt = `Today's edition date: ${editionDate} (Edition #${editionNumber}).
+Below are ${tweetIndex.length} pre-scored posts collected from the user's X feed over the last ${settings.lookbackHours} hours.
+Produce between 6 and 16 high-signal stories (or fewer if fewer distinct newsworthy events exist), sorted by importanceScore descending.
+
+POSTS JSON:
+${JSON.stringify(tweetIndex)}`;
+
+  try {
+    log('Sending curated X wire to AI Editorial Desk...');
+    const llmResult = await generateStructuredJson<LlmEditionOutput>(
+      { systemPrompt, userPrompt, maxTokens: 8192 },
+      settings,
+      secrets,
+    );
+
+    if (!llmResult) {
+      log('No LLM API key configured — generating edition with built-in Heuristic Editor.');
+      const heuristic = buildHeuristicEdition(tweets, editionDate, editionNumber, settings);
+      return { ...heuristic, providerUsed: 'heuristic' };
+    }
+
+    const validTweetIds = new Set(tweets.map((t) => t.id));
+    const rawStories = Array.isArray(llmResult.data.stories) ? llmResult.data.stories : [];
+    if (rawStories.length === 0) {
+      throw new Error('AI Editorial Desk returned 0 stories.');
+    }
+
+    const now = new Date().toISOString();
+    const stories: Story[] = rawStories
+      .map((s, idx): Story | null => {
+        const headline = String(s.headline || '').trim();
+        if (!headline) return null;
+
+        const category = validCategoryNames.has(s.category) ? s.category : fallbackCategory;
+        const sourceIds = Array.isArray(s.sourceTweetIds)
+          ? s.sourceTweetIds.map(String).filter((id) => validTweetIds.has(id))
+          : [];
+        const bodyParagraphs =
+          Array.isArray(s.bodyParagraphs) && s.bodyParagraphs.length > 0
+            ? s.bodyParagraphs.map((p) => String(p).trim()).filter(Boolean)
+            : [String(s.summary || s.dek || headline)];
+
+        const importanceScore = Math.max(
+          1,
+          Math.min(100, Math.round(Number(s.importanceScore) || 70)),
+        );
+        const urgency: UrgencyLevel =
+          s.urgency === 'breaking' ||
+          s.urgency === 'high' ||
+          s.urgency === 'standard' ||
+          s.urgency === 'digest'
+            ? s.urgency
+            : s.isImportant
+              ? 'high'
+              : 'standard';
+
+        const isImportant = Boolean(s.isImportant) || urgency === 'breaking';
+        const priorityTier: PriorityTier =
+          s.priorityTier === 'must_read' ||
+          s.priorityTier === 'should_read' ||
+          s.priorityTier === 'worth_scanning' ||
+          s.priorityTier === 'optional'
+            ? s.priorityTier
+            : inferPriorityTier(importanceScore, isImportant, urgency);
+        const priorityReason =
+          String(s.priorityReason || '').trim() ||
+          defaultPriorityReason(priorityTier, category, importanceScore);
+
+        return {
+          id: `story-${editionDate}-${crypto.randomBytes(4).toString('hex')}`,
+          editionDate,
+          slug: slugify(headline) || `story-${idx + 1}`,
+          headline,
+          dek: String(s.dek || s.summary || '').trim(),
+          summary: String(s.summary || s.dek || bodyParagraphs[0] || '').trim(),
+          bodyParagraphs,
+          whyItMatters: String(s.whyItMatters || '').trim(),
+          keyPoints: Array.isArray(s.keyPoints)
+            ? s.keyPoints.map((k) => String(k).trim()).filter(Boolean).slice(0, 5)
+            : [],
+          category,
+          isImportant: isImportant || priorityTier === 'must_read',
+          importanceScore,
+          readingRank: idx + 1,
+          priorityTier,
+          priorityReason,
+          urgency,
+          tags: Array.isArray(s.tags)
+            ? s.tags.map((t) => String(t).trim()).filter(Boolean).slice(0, 5)
+            : [category],
+          readTimeMinutes: estimateReadMinutes(bodyParagraphs),
+          sourceTweetIds: sourceIds,
+          verificationStatus: 'developing',
+          verificationConfidence: 60,
+          verificationSummary: 'Pending reverse-search verification.',
+          verificationQuery: '',
+          verificationSources: [],
+          isPublished: true,
+          bookmarked: false,
+          isRead: false,
+          createdAt: now,
+          updatedAt: now,
+        };
+      })
+      .filter((s): s is Story => Boolean(s))
+      .sort((a, b) => {
+        const tierWeight: Record<PriorityTier, number> = {
+          must_read: 4,
+          should_read: 3,
+          worth_scanning: 2,
+          optional: 1,
+        };
+        if (tierWeight[a.priorityTier] !== tierWeight[b.priorityTier]) {
+          return tierWeight[b.priorityTier] - tierWeight[a.priorityTier];
+        }
+        return b.importanceScore - a.importanceScore;
+      })
+      .map((s, rankIdx) => ({ ...s, readingRank: rankIdx + 1 }));
+
+    // Guarantee at least 1 story is flagged important if we have stories
+    if (stories.length > 0 && !stories.some((s) => s.isImportant)) {
+      stories[0].isImportant = true;
+      stories[0].urgency = 'high';
+    }
+
+    const edition: Edition = {
+      date: editionDate,
+      editionNumber,
+      title: String(llmResult.data.editionTitle || stories[0]?.headline || `Edition #${editionNumber}`).trim(),
+      executiveBrief: String(
+        llmResult.data.executiveBrief ||
+          `Curated ${stories.length} stories from ${tweets.length} posts on your X wire.`,
+      ).trim(),
+      topThemes: Array.isArray(llmResult.data.topThemes)
+        ? llmResult.data.topThemes.map(String).slice(0, 5)
+        : [],
+      editorialNote: String(llmResult.data.editorialNote || '').trim(),
+      isDemo: false,
+      storyCount: stories.length,
+      importantCount: stories.filter((s) => s.isImportant).length,
+      tweetCount: tweets.length,
+      aiProviderUsed: llmResult.providerLabel,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    log(
+      `AI Editorial Desk (${llmResult.providerLabel}) authored ${stories.length} stories (${edition.importantCount} marked Important).`,
+    );
+    return { edition, stories, providerUsed: llmResult.providerLabel };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    log(`AI provider failed (${errMsg}) — falling back to built-in Heuristic Editor.`);
+    const heuristic = buildHeuristicEdition(
+      tweets,
+      editionDate,
+      editionNumber,
+      settings,
+      `Fallback to Heuristic Editor because AI provider returned an error: ${errMsg}`,
+    );
+    return { ...heuristic, providerUsed: 'heuristic-fallback' };
+  }
+}

@@ -1,0 +1,854 @@
+import { DatabaseSync } from 'node:sqlite';
+import {
+  BotSettings,
+  Edition,
+  EditionWithStories,
+  RawTweet,
+  ScrapeRun,
+  Story,
+  VerificationSource,
+  VerificationStatus,
+} from '../shared/types.js';
+import {
+  DB_PATH,
+  RuntimeSecrets,
+  ensureDataDir,
+  getDefaultSettings,
+  getEnvSecrets,
+} from './config.js';
+
+let dbInstance: DatabaseSync | null = null;
+
+export function getDb(): DatabaseSync {
+  if (dbInstance) return dbInstance;
+  ensureDataDir();
+  const db = new DatabaseSync(DB_PATH);
+  db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA foreign_keys = ON;');
+  initializeSchema(db);
+  dbInstance = db;
+  return db;
+}
+
+function initializeSchema(db: DatabaseSync): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS tweets (
+      id TEXT PRIMARY KEY,
+      author_handle TEXT NOT NULL,
+      author_name TEXT NOT NULL,
+      author_avatar TEXT,
+      author_verified INTEGER NOT NULL DEFAULT 0,
+      author_followers INTEGER,
+      text TEXT NOT NULL,
+      url TEXT NOT NULL,
+      posted_at TEXT NOT NULL,
+      scraped_at TEXT NOT NULL,
+      likes INTEGER NOT NULL DEFAULT 0,
+      reposts INTEGER NOT NULL DEFAULT 0,
+      replies INTEGER NOT NULL DEFAULT 0,
+      quotes INTEGER NOT NULL DEFAULT 0,
+      bookmarks INTEGER NOT NULL DEFAULT 0,
+      views INTEGER NOT NULL DEFAULT 0,
+      media_urls TEXT NOT NULL DEFAULT '[]',
+      external_urls TEXT NOT NULL DEFAULT '[]',
+      quoted_author TEXT,
+      quoted_text TEXT,
+      is_reply INTEGER NOT NULL DEFAULT 0,
+      is_repost INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL,
+      source_channel TEXT NOT NULL DEFAULT 'home',
+      pre_score REAL NOT NULL DEFAULT 0,
+      used_in_story_id TEXT,
+      filter_note TEXT
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tweets_scraped_at ON tweets(scraped_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_tweets_posted_at ON tweets(posted_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_tweets_pre_score ON tweets(pre_score DESC);
+
+    CREATE TABLE IF NOT EXISTS editions (
+      date TEXT PRIMARY KEY,
+      edition_number INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      executive_brief TEXT NOT NULL,
+      top_themes TEXT NOT NULL DEFAULT '[]',
+      editorial_note TEXT NOT NULL DEFAULT '',
+      is_demo INTEGER NOT NULL DEFAULT 0,
+      story_count INTEGER NOT NULL DEFAULT 0,
+      important_count INTEGER NOT NULL DEFAULT 0,
+      tweet_count INTEGER NOT NULL DEFAULT 0,
+      ai_provider_used TEXT NOT NULL DEFAULT 'heuristic',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS stories (
+      id TEXT PRIMARY KEY,
+      edition_date TEXT NOT NULL,
+      slug TEXT NOT NULL,
+      headline TEXT NOT NULL,
+      dek TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      body_paragraphs TEXT NOT NULL DEFAULT '[]',
+      why_it_matters TEXT NOT NULL DEFAULT '',
+      key_points TEXT NOT NULL DEFAULT '[]',
+      category TEXT NOT NULL,
+      is_important INTEGER NOT NULL DEFAULT 0,
+      importance_score INTEGER NOT NULL DEFAULT 50,
+      reading_rank INTEGER NOT NULL DEFAULT 99,
+      priority_tier TEXT NOT NULL DEFAULT 'worth_scanning',
+      priority_reason TEXT NOT NULL DEFAULT '',
+      urgency TEXT NOT NULL DEFAULT 'standard',
+      tags TEXT NOT NULL DEFAULT '[]',
+      read_time_minutes INTEGER NOT NULL DEFAULT 2,
+      source_tweet_ids TEXT NOT NULL DEFAULT '[]',
+      verification_status TEXT NOT NULL DEFAULT 'corroborated',
+      verification_confidence INTEGER NOT NULL DEFAULT 75,
+      verification_summary TEXT NOT NULL DEFAULT '',
+      verification_query TEXT NOT NULL DEFAULT '',
+      verification_sources TEXT NOT NULL DEFAULT '[]',
+      is_published INTEGER NOT NULL DEFAULT 1,
+      bookmarked INTEGER NOT NULL DEFAULT 0,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      FOREIGN KEY (edition_date) REFERENCES editions(date) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_stories_edition ON stories(edition_date, importance_score DESC);
+    CREATE INDEX IF NOT EXISTS idx_stories_category ON stories(category);
+    CREATE INDEX IF NOT EXISTS idx_stories_important ON stories(is_important, importance_score DESC);
+
+    CREATE TABLE IF NOT EXISTS scrape_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      status TEXT NOT NULL,
+      trigger TEXT NOT NULL,
+      scraper_mode TEXT NOT NULL,
+      tweets_fetched INTEGER NOT NULL DEFAULT 0,
+      new_tweets INTEGER NOT NULL DEFAULT 0,
+      stories_generated INTEGER NOT NULL DEFAULT 0,
+      ai_provider TEXT NOT NULL DEFAULT 'auto',
+      estimated_cost_usd REAL NOT NULL DEFAULT 0,
+      error_message TEXT,
+      logs TEXT NOT NULL DEFAULT '[]'
+    );
+  `);
+
+  // Safe schema migrations for existing SQLite databases
+  const storyCols = db.prepare('PRAGMA table_info(stories)').all() as Array<{ name: string }>;
+  const colNames = new Set(storyCols.map((c) => c.name));
+  if (!colNames.has('reading_rank')) {
+    db.exec('ALTER TABLE stories ADD COLUMN reading_rank INTEGER NOT NULL DEFAULT 99;');
+  }
+  if (!colNames.has('priority_tier')) {
+    db.exec("ALTER TABLE stories ADD COLUMN priority_tier TEXT NOT NULL DEFAULT 'worth_scanning';");
+  }
+  if (!colNames.has('priority_reason')) {
+    db.exec("ALTER TABLE stories ADD COLUMN priority_reason TEXT NOT NULL DEFAULT '';");
+  }
+  if (!colNames.has('verification_status')) {
+    db.exec("ALTER TABLE stories ADD COLUMN verification_status TEXT NOT NULL DEFAULT 'corroborated';");
+  }
+  if (!colNames.has('verification_confidence')) {
+    db.exec('ALTER TABLE stories ADD COLUMN verification_confidence INTEGER NOT NULL DEFAULT 75;');
+  }
+  if (!colNames.has('verification_summary')) {
+    db.exec("ALTER TABLE stories ADD COLUMN verification_summary TEXT NOT NULL DEFAULT '';");
+  }
+  if (!colNames.has('verification_query')) {
+    db.exec("ALTER TABLE stories ADD COLUMN verification_query TEXT NOT NULL DEFAULT '';");
+  }
+  if (!colNames.has('verification_sources')) {
+    db.exec("ALTER TABLE stories ADD COLUMN verification_sources TEXT NOT NULL DEFAULT '[]';");
+  }
+  if (!colNames.has('is_published')) {
+    db.exec('ALTER TABLE stories ADD COLUMN is_published INTEGER NOT NULL DEFAULT 1;');
+  }
+}
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string') return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+// ---------- SETTINGS & SECRETS ----------
+
+export function loadSettings(): BotSettings {
+  const db = getDb();
+  const defaults = getDefaultSettings();
+  const row = db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get('bot_settings') as { value?: string } | undefined;
+
+  if (!row?.value) {
+    return defaults;
+  }
+  const saved = safeJsonParse<Partial<BotSettings>>(row.value, {});
+  return {
+    ...defaults,
+    ...saved,
+    categories:
+      Array.isArray(saved.categories) && saved.categories.length > 0
+        ? saved.categories
+        : defaults.categories,
+  };
+}
+
+export function saveSettings(partial: Partial<BotSettings>): BotSettings {
+  const db = getDb();
+  const merged: BotSettings = {
+    ...loadSettings(),
+    ...partial,
+  };
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO settings (key, value, updated_at)
+     VALUES ('bot_settings', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).run(JSON.stringify(merged), now);
+  return merged;
+}
+
+export function loadSecrets(): RuntimeSecrets {
+  const db = getDb();
+  const env = getEnvSecrets();
+  const row = db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get('runtime_secrets') as { value?: string } | undefined;
+
+  const stored = safeJsonParse<Partial<RuntimeSecrets>>(row?.value, {});
+  return {
+    apifyToken: stored.apifyToken?.trim() || env.apifyToken,
+    geminiApiKey: stored.geminiApiKey?.trim() || env.geminiApiKey,
+    openaiApiKey: stored.openaiApiKey?.trim() || env.openaiApiKey,
+    anthropicApiKey: stored.anthropicApiKey?.trim() || env.anthropicApiKey,
+  };
+}
+
+export function saveSecrets(partial: Partial<RuntimeSecrets>): void {
+  const db = getDb();
+  const existingRow = db
+    .prepare('SELECT value FROM settings WHERE key = ?')
+    .get('runtime_secrets') as { value?: string } | undefined;
+  const existing = safeJsonParse<Partial<RuntimeSecrets>>(existingRow?.value, {});
+  const updated: Partial<RuntimeSecrets> = { ...existing };
+
+  for (const key of [
+    'apifyToken',
+    'geminiApiKey',
+    'openaiApiKey',
+    'anthropicApiKey',
+  ] as const) {
+    if (partial[key] !== undefined) {
+      const trimmed = partial[key]!.trim();
+      if (trimmed === '__CLEAR__') {
+        delete updated[key];
+      } else if (trimmed.length > 0) {
+        updated[key] = trimmed;
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO settings (key, value, updated_at)
+     VALUES ('runtime_secrets', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).run(JSON.stringify(updated), now);
+}
+
+// ---------- TWEETS ----------
+
+function mapRowToTweet(row: Record<string, unknown>): RawTweet {
+  return {
+    id: String(row.id),
+    authorHandle: String(row.author_handle),
+    authorName: String(row.author_name),
+    authorAvatar: row.author_avatar ? String(row.author_avatar) : undefined,
+    authorVerified: Boolean(row.author_verified),
+    authorFollowers:
+      row.author_followers !== null && row.author_followers !== undefined
+        ? Number(row.author_followers)
+        : undefined,
+    text: String(row.text),
+    url: String(row.url),
+    postedAt: String(row.posted_at),
+    scrapedAt: String(row.scraped_at),
+    likes: Number(row.likes || 0),
+    reposts: Number(row.reposts || 0),
+    replies: Number(row.replies || 0),
+    quotes: Number(row.quotes || 0),
+    bookmarks: Number(row.bookmarks || 0),
+    views: Number(row.views || 0),
+    mediaUrls: safeJsonParse<string[]>(row.media_urls, []),
+    externalUrls: safeJsonParse<string[]>(row.external_urls, []),
+    quotedAuthor: row.quoted_author ? String(row.quoted_author) : undefined,
+    quotedText: row.quoted_text ? String(row.quoted_text) : undefined,
+    isReply: Boolean(row.is_reply),
+    isRepost: Boolean(row.is_repost),
+    source: (row.source as RawTweet['source']) || 'playwright',
+    sourceChannel: String(row.source_channel || 'home'),
+    preScore: Number(row.pre_score || 0),
+    usedInStoryId: row.used_in_story_id ? String(row.used_in_story_id) : null,
+    filterNote: row.filter_note ? String(row.filter_note) : null,
+  };
+}
+
+export function upsertTweets(tweets: RawTweet[]): { total: number; inserted: number } {
+  const db = getDb();
+  let inserted = 0;
+
+  const checkStmt = db.prepare('SELECT id FROM tweets WHERE id = ?');
+  const upsertStmt = db.prepare(`
+    INSERT INTO tweets (
+      id, author_handle, author_name, author_avatar, author_verified, author_followers,
+      text, url, posted_at, scraped_at, likes, reposts, replies, quotes, bookmarks, views,
+      media_urls, external_urls, quoted_author, quoted_text, is_reply, is_repost,
+      source, source_channel, pre_score, used_in_story_id, filter_note
+    ) VALUES (
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?
+    )
+    ON CONFLICT(id) DO UPDATE SET
+      likes = MAX(tweets.likes, excluded.likes),
+      reposts = MAX(tweets.reposts, excluded.reposts),
+      replies = MAX(tweets.replies, excluded.replies),
+      quotes = MAX(tweets.quotes, excluded.quotes),
+      bookmarks = MAX(tweets.bookmarks, excluded.bookmarks),
+      views = MAX(tweets.views, excluded.views),
+      pre_score = MAX(tweets.pre_score, excluded.pre_score),
+      scraped_at = excluded.scraped_at
+  `);
+
+  for (const t of tweets) {
+    const exists = checkStmt.get(t.id);
+    if (!exists) inserted += 1;
+    upsertStmt.run(
+      t.id,
+      t.authorHandle,
+      t.authorName,
+      t.authorAvatar ?? null,
+      t.authorVerified ? 1 : 0,
+      t.authorFollowers ?? null,
+      t.text,
+      t.url,
+      t.postedAt,
+      t.scrapedAt,
+      t.likes,
+      t.reposts,
+      t.replies,
+      t.quotes,
+      t.bookmarks,
+      t.views,
+      JSON.stringify(t.mediaUrls || []),
+      JSON.stringify(t.externalUrls || []),
+      t.quotedAuthor ?? null,
+      t.quotedText ?? null,
+      t.isReply ? 1 : 0,
+      t.isRepost ? 1 : 0,
+      t.source,
+      t.sourceChannel,
+      t.preScore,
+      t.usedInStoryId ?? null,
+      t.filterNote ?? null,
+    );
+  }
+
+  return { total: tweets.length, inserted };
+}
+
+export function getRecentTweets(hours = 24, includeDemo = false, limit = 300): RawTweet[] {
+  const db = getDb();
+  const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const sql = includeDemo
+    ? `SELECT * FROM tweets WHERE scraped_at >= ? ORDER BY pre_score DESC, posted_at DESC LIMIT ?`
+    : `SELECT * FROM tweets WHERE source != 'demo' AND scraped_at >= ? ORDER BY pre_score DESC, posted_at DESC LIMIT ?`;
+
+  const rows = db.prepare(sql).all(cutoff, limit) as Record<string, unknown>[];
+  return rows.map(mapRowToTweet);
+}
+
+export function getAllRecentTweetsForWire(limit = 200, search?: string): RawTweet[] {
+  const db = getDb();
+  if (search && search.trim()) {
+    const pattern = `%${search.trim()}%`;
+    const rows = db
+      .prepare(
+        `SELECT * FROM tweets
+         WHERE text LIKE ? OR author_handle LIKE ? OR author_name LIKE ?
+         ORDER BY scraped_at DESC, pre_score DESC
+         LIMIT ?`,
+      )
+      .all(pattern, pattern, pattern, limit) as Record<string, unknown>[];
+    return rows.map(mapRowToTweet);
+  }
+  const rows = db
+    .prepare(`SELECT * FROM tweets ORDER BY scraped_at DESC, pre_score DESC LIMIT ?`)
+    .all(limit) as Record<string, unknown>[];
+  return rows.map(mapRowToTweet);
+}
+
+export function getTweetsByIds(ids: string[]): RawTweet[] {
+  if (ids.length === 0) return [];
+  const db = getDb();
+  const placeholders = ids.map(() => '?').join(',');
+  const rows = db
+    .prepare(`SELECT * FROM tweets WHERE id IN (${placeholders})`)
+    .all(...ids) as Record<string, unknown>[];
+  const map = new Map(rows.map((r) => [String(r.id), mapRowToTweet(r)]));
+  return ids.map((id) => map.get(id)).filter((t): t is RawTweet => Boolean(t));
+}
+
+export function updateTweetScoring(
+  tweetId: string,
+  preScore: number,
+  filterNote: string | null,
+  usedInStoryId?: string | null,
+  cleanedText?: string,
+): void {
+  const db = getDb();
+  if (usedInStoryId !== undefined) {
+    db.prepare(
+      `UPDATE tweets SET pre_score = ?, filter_note = ?, used_in_story_id = ?, text = COALESCE(?, text) WHERE id = ?`,
+    ).run(preScore, filterNote, usedInStoryId, cleanedText ?? null, tweetId);
+  } else {
+    db.prepare(
+      `UPDATE tweets SET pre_score = ?, filter_note = ?, text = COALESCE(?, text) WHERE id = ?`,
+    ).run(preScore, filterNote, cleanedText ?? null, tweetId);
+  }
+}
+
+export function deleteDemoData(): void {
+  const db = getDb();
+  db.prepare(`DELETE FROM editions WHERE is_demo = 1`).run();
+  db.prepare(`DELETE FROM tweets WHERE source = 'demo'`).run();
+}
+
+// ---------- EDITIONS & STORIES ----------
+
+function mapRowToEdition(row: Record<string, unknown>): Edition {
+  return {
+    date: String(row.date),
+    editionNumber: Number(row.edition_number),
+    title: String(row.title),
+    executiveBrief: String(row.executive_brief),
+    topThemes: safeJsonParse<string[]>(row.top_themes, []),
+    editorialNote: String(row.editorial_note || ''),
+    isDemo: Boolean(row.is_demo),
+    storyCount: Number(row.story_count || 0),
+    importantCount: Number(row.important_count || 0),
+    tweetCount: Number(row.tweet_count || 0),
+    aiProviderUsed: String(row.ai_provider_used || 'heuristic'),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+function mapRowToStory(row: Record<string, unknown>, hydrateSources = true): Story {
+  const sourceTweetIds = safeJsonParse<string[]>(row.source_tweet_ids, []);
+  return {
+    id: String(row.id),
+    editionDate: String(row.edition_date),
+    slug: String(row.slug),
+    headline: String(row.headline),
+    dek: String(row.dek),
+    summary: String(row.summary),
+    bodyParagraphs: safeJsonParse<string[]>(row.body_paragraphs, []),
+    whyItMatters: String(row.why_it_matters || ''),
+    keyPoints: safeJsonParse<string[]>(row.key_points, []),
+    category: String(row.category),
+    isImportant: Boolean(row.is_important),
+    importanceScore: Number(row.importance_score || 50),
+    readingRank: Number(row.reading_rank || 99),
+    priorityTier:
+      row.priority_tier === 'must_read' ||
+      row.priority_tier === 'should_read' ||
+      row.priority_tier === 'worth_scanning' ||
+      row.priority_tier === 'optional'
+        ? row.priority_tier
+        : Boolean(row.is_important)
+          ? 'must_read'
+          : 'worth_scanning',
+    priorityReason: String(row.priority_reason || ''),
+    urgency: (row.urgency as Story['urgency']) || 'standard',
+    tags: safeJsonParse<string[]>(row.tags, []),
+    readTimeMinutes: Number(row.read_time_minutes || 2),
+    sourceTweetIds,
+    sources: hydrateSources ? getTweetsByIds(sourceTweetIds) : undefined,
+    verificationStatus: (
+      ['verified', 'corroborated', 'developing', 'recycled', 'fake_or_unverified'].includes(
+        String(row.verification_status),
+      )
+        ? String(row.verification_status)
+        : 'corroborated'
+    ) as VerificationStatus,
+    verificationConfidence: Number(row.verification_confidence ?? 75),
+    verificationSummary: String(row.verification_summary || ''),
+    verificationQuery: String(row.verification_query || ''),
+    verificationSources: safeJsonParse<VerificationSource[]>(row.verification_sources, []),
+    isPublished: row.is_published === undefined ? true : Boolean(row.is_published),
+    bookmarked: Boolean(row.bookmarked),
+    isRead: Boolean(row.is_read),
+    createdAt: String(row.created_at),
+    updatedAt: String(row.updated_at),
+  };
+}
+
+export function getNextEditionNumber(date: string): number {
+  const db = getDb();
+  const existing = db
+    .prepare('SELECT edition_number FROM editions WHERE date = ?')
+    .get(date) as { edition_number?: number } | undefined;
+  if (existing?.edition_number) return existing.edition_number;
+
+  const maxRow = db
+    .prepare('SELECT MAX(edition_number) as max_num FROM editions')
+    .get() as { max_num?: number | null } | undefined;
+  return (maxRow?.max_num || 0) + 1;
+}
+
+export function saveEditionAndStories(
+  edition: Edition,
+  publishedStories: Story[],
+  rejectedStories: Story[] = [],
+): void {
+  const db = getDb();
+
+  // Preserve bookmarks/read flags for matching headlines on incremental daily refresh
+  const prevRows = db
+    .prepare('SELECT slug, bookmarked, is_read FROM stories WHERE edition_date = ?')
+    .all(edition.date) as { slug: string; bookmarked: number; is_read: number }[];
+  const prevState = new Map(
+    prevRows.map((r) => [r.slug, { bookmarked: Boolean(r.bookmarked), isRead: Boolean(r.is_read) }]),
+  );
+
+  db.prepare(`
+    INSERT INTO editions (
+      date, edition_number, title, executive_brief, top_themes, editorial_note,
+      is_demo, story_count, important_count, tweet_count, ai_provider_used, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(date) DO UPDATE SET
+      title = excluded.title,
+      executive_brief = excluded.executive_brief,
+      top_themes = excluded.top_themes,
+      editorial_note = excluded.editorial_note,
+      is_demo = excluded.is_demo,
+      story_count = excluded.story_count,
+      important_count = excluded.important_count,
+      tweet_count = excluded.tweet_count,
+      ai_provider_used = excluded.ai_provider_used,
+      updated_at = excluded.updated_at
+  `).run(
+    edition.date,
+    edition.editionNumber,
+    edition.title,
+    edition.executiveBrief,
+    JSON.stringify(edition.topThemes),
+    edition.editorialNote,
+    edition.isDemo ? 1 : 0,
+    publishedStories.length,
+    publishedStories.filter((s) => s.isImportant).length,
+    edition.tweetCount,
+    edition.aiProviderUsed,
+    edition.createdAt,
+    edition.updatedAt,
+  );
+
+  db.prepare('DELETE FROM stories WHERE edition_date = ?').run(edition.date);
+
+  const insertStory = db.prepare(`
+    INSERT INTO stories (
+      id, edition_date, slug, headline, dek, summary, body_paragraphs, why_it_matters,
+      key_points, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
+      urgency, tags, read_time_minutes, source_tweet_ids,
+      verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
+      bookmarked, is_read, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  const allStories = [
+    ...publishedStories.map((s) => ({ ...s, isPublished: true })),
+    ...rejectedStories.map((s) => ({ ...s, isPublished: false })),
+  ];
+
+  for (const s of allStories) {
+    const saved = prevState.get(s.slug);
+    insertStory.run(
+      s.id,
+      edition.date,
+      s.slug,
+      s.headline,
+      s.dek,
+      s.summary,
+      JSON.stringify(s.bodyParagraphs),
+      s.whyItMatters,
+      JSON.stringify(s.keyPoints),
+      s.category,
+      s.isImportant ? 1 : 0,
+      s.importanceScore,
+      s.readingRank,
+      s.priorityTier,
+      s.priorityReason,
+      s.urgency,
+      JSON.stringify(s.tags),
+      s.readTimeMinutes,
+      JSON.stringify(s.sourceTweetIds),
+      s.verificationStatus,
+      s.verificationConfidence,
+      s.verificationSummary,
+      s.verificationQuery,
+      JSON.stringify(s.verificationSources || []),
+      s.isPublished ? 1 : 0,
+      saved?.bookmarked || s.bookmarked ? 1 : 0,
+      saved?.isRead || s.isRead ? 1 : 0,
+      s.createdAt,
+      s.updatedAt,
+    );
+
+    if (s.isPublished) {
+      for (const tweetId of s.sourceTweetIds) {
+        db.prepare('UPDATE tweets SET used_in_story_id = ? WHERE id = ?').run(s.id, tweetId);
+      }
+    }
+  }
+}
+
+export function listEditions(limit = 60): Edition[] {
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT * FROM editions ORDER BY date DESC LIMIT ?')
+    .all(limit) as Record<string, unknown>[];
+  return rows.map(mapRowToEdition);
+}
+
+export function getEditionWithStories(date?: string): EditionWithStories | null {
+  const db = getDb();
+  const editionRow = date
+    ? (db.prepare('SELECT * FROM editions WHERE date = ?').get(date) as
+        | Record<string, unknown>
+        | undefined)
+    : (db.prepare('SELECT * FROM editions ORDER BY date DESC LIMIT 1').get() as
+        | Record<string, unknown>
+        | undefined);
+
+  if (!editionRow) return null;
+  const edition = mapRowToEdition(editionRow);
+  const storyRows = db
+    .prepare(
+      `SELECT * FROM stories
+       WHERE edition_date = ? AND is_published = 1
+       ORDER BY reading_rank ASC, importance_score DESC, created_at DESC`,
+    )
+    .all(edition.date) as Record<string, unknown>[];
+
+  const rejectedRows = db
+    .prepare(
+      `SELECT * FROM stories
+       WHERE edition_date = ? AND is_published = 0
+       ORDER BY importance_score DESC, created_at DESC`,
+    )
+    .all(edition.date) as Record<string, unknown>[];
+
+  return {
+    ...edition,
+    stories: storyRows.map((r) => mapRowToStory(r, true)),
+    rejectedStories: rejectedRows.map((r) => mapRowToStory(r, true)),
+  };
+}
+
+export function getAllEditionsWithStories(limit = 30): EditionWithStories[] {
+  const editions = listEditions(limit);
+  return editions
+    .map((ed) => getEditionWithStories(ed.date))
+    .filter((e): e is EditionWithStories => Boolean(e));
+}
+
+export function searchStories(query: string, limit = 40): Story[] {
+  const db = getDb();
+  const pattern = `%${query.trim()}%`;
+  const rows = db
+    .prepare(
+      `SELECT * FROM stories
+       WHERE is_published = 1 AND (headline LIKE ? OR dek LIKE ? OR summary LIKE ? OR tags LIKE ? OR category LIKE ?)
+       ORDER BY edition_date DESC, importance_score DESC
+       LIMIT ?`,
+    )
+    .all(pattern, pattern, pattern, pattern, pattern, limit) as Record<string, unknown>[];
+  return rows.map((r) => mapRowToStory(r, true));
+}
+
+export function getBookmarkedStories(): Story[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT * FROM stories WHERE bookmarked = 1 ORDER BY edition_date DESC, importance_score DESC`,
+    )
+    .all() as Record<string, unknown>[];
+  return rows.map((r) => mapRowToStory(r, true));
+}
+
+export function updateStoryFlags(
+  storyId: string,
+  updates: { bookmarked?: boolean; isRead?: boolean },
+): Story | null {
+  const db = getDb();
+  const existing = db.prepare('SELECT * FROM stories WHERE id = ?').get(storyId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!existing) return null;
+
+  const bookmarked =
+    updates.bookmarked !== undefined ? (updates.bookmarked ? 1 : 0) : Number(existing.bookmarked);
+  const isRead =
+    updates.isRead !== undefined ? (updates.isRead ? 1 : 0) : Number(existing.is_read);
+
+  db.prepare('UPDATE stories SET bookmarked = ?, is_read = ?, updated_at = ? WHERE id = ?').run(
+    bookmarked,
+    isRead,
+    new Date().toISOString(),
+    storyId,
+  );
+
+  const refreshed = db.prepare('SELECT * FROM stories WHERE id = ?').get(storyId) as Record<
+    string,
+    unknown
+  >;
+  return mapRowToStory(refreshed, true);
+}
+
+// ---------- SCRAPE RUNS ----------
+
+function mapRowToRun(row: Record<string, unknown>): ScrapeRun {
+  return {
+    id: Number(row.id),
+    startedAt: String(row.started_at),
+    finishedAt: row.finished_at ? String(row.finished_at) : null,
+    status: row.status as ScrapeRun['status'],
+    trigger: row.trigger as ScrapeRun['trigger'],
+    scraperMode: row.scraper_mode as ScrapeRun['scraperMode'],
+    tweetsFetched: Number(row.tweets_fetched || 0),
+    newTweets: Number(row.new_tweets || 0),
+    storiesGenerated: Number(row.stories_generated || 0),
+    aiProvider: String(row.ai_provider || 'auto'),
+    estimatedCostUsd: Number(row.estimated_cost_usd || 0),
+    errorMessage: row.error_message ? String(row.error_message) : null,
+    logs: safeJsonParse<string[]>(row.logs, []),
+  };
+}
+
+export function createScrapeRun(
+  trigger: ScrapeRun['trigger'],
+  scraperMode: ScrapeRun['scraperMode'],
+  aiProvider: string,
+): ScrapeRun {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `INSERT INTO scrape_runs (started_at, status, trigger, scraper_mode, ai_provider, logs)
+       VALUES (?, 'running', ?, ?, ?, '[]')`,
+    )
+    .run(now, trigger, scraperMode, aiProvider);
+
+  const id = Number(res.lastInsertRowid);
+  const row = db.prepare('SELECT * FROM scrape_runs WHERE id = ?').get(id) as Record<
+    string,
+    unknown
+  >;
+  return mapRowToRun(row);
+}
+
+export function finishScrapeRun(
+  id: number,
+  updates: {
+    status: 'completed' | 'failed';
+    tweetsFetched?: number;
+    newTweets?: number;
+    storiesGenerated?: number;
+    aiProvider?: string;
+    estimatedCostUsd?: number;
+    errorMessage?: string | null;
+    logs?: string[];
+  },
+): void {
+  const db = getDb();
+  db.prepare(
+    `UPDATE scrape_runs SET
+      finished_at = ?,
+      status = ?,
+      tweets_fetched = COALESCE(?, tweets_fetched),
+      new_tweets = COALESCE(?, new_tweets),
+      stories_generated = COALESCE(?, stories_generated),
+      ai_provider = COALESCE(?, ai_provider),
+      estimated_cost_usd = COALESCE(?, estimated_cost_usd),
+      error_message = ?,
+      logs = COALESCE(?, logs)
+     WHERE id = ?`,
+  ).run(
+    new Date().toISOString(),
+    updates.status,
+    updates.tweetsFetched ?? null,
+    updates.newTweets ?? null,
+    updates.storiesGenerated ?? null,
+    updates.aiProvider ?? null,
+    updates.estimatedCostUsd ?? null,
+    updates.errorMessage ?? null,
+    updates.logs ? JSON.stringify(updates.logs) : null,
+    id,
+  );
+}
+
+export function listScrapeRuns(limit = 25): ScrapeRun[] {
+  const db = getDb();
+  const rows = db
+    .prepare('SELECT * FROM scrape_runs ORDER BY id DESC LIMIT ?')
+    .all(limit) as Record<string, unknown>[];
+  return rows.map(mapRowToRun);
+}
+
+export function getLastLiveScrapeTimestamp(): string | null {
+  const db = getDb();
+  const row = db
+    .prepare(
+      `SELECT finished_at, started_at FROM scrape_runs
+       WHERE status = 'completed' AND tweets_fetched > 0
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get() as { finished_at?: string | null; started_at?: string | null } | undefined;
+  return row?.finished_at || row?.started_at || null;
+}
+
+export function getStatsSummary(): {
+  totalEditions: number;
+  totalStories: number;
+  totalTweets: number;
+  totalApifySpendUsd: number;
+} {
+  const db = getDb();
+  const ed = db.prepare('SELECT COUNT(*) as c FROM editions').get() as { c: number };
+  const st = db.prepare('SELECT COUNT(*) as c FROM stories').get() as { c: number };
+  const tw = db.prepare('SELECT COUNT(*) as c FROM tweets').get() as { c: number };
+  const cost = db.prepare('SELECT COALESCE(SUM(estimated_cost_usd), 0) as s FROM scrape_runs').get() as {
+    s: number;
+  };
+  return {
+    totalEditions: Number(ed.c || 0),
+    totalStories: Number(st.c || 0),
+    totalTweets: Number(tw.c || 0),
+    totalApifySpendUsd: Number(Number(cost.s || 0).toFixed(4)),
+  };
+}
