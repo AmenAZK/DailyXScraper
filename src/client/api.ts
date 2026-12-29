@@ -34,7 +34,10 @@ export interface EditionsListPayload {
 }
 
 let cachedStaticBundle: StaticBundle | null = null;
-let staticMode = false;
+let staticBundlePromise: Promise<StaticBundle | null> | null = null;
+let staticMode =
+  typeof window !== 'undefined' &&
+  /\.(github\.io|pages\.dev|netlify\.app)$/i.test(window.location.hostname);
 
 export function isStaticMode(): boolean {
   return staticMode;
@@ -42,16 +45,18 @@ export function isStaticMode(): boolean {
 
 async function tryLoadStaticBundle(): Promise<StaticBundle | null> {
   if (cachedStaticBundle) return cachedStaticBundle;
-  try {
-    const res = await fetch('./static-bundle.json');
-    if (!res.ok) return null;
-    const bundle = (await res.json()) as StaticBundle;
-    cachedStaticBundle = bundle;
-    staticMode = true;
-    return bundle;
-  } catch {
-    return null;
+  if (!staticBundlePromise) {
+    staticBundlePromise = fetch('./static-bundle.json')
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const bundle = (await res.json()) as StaticBundle;
+        cachedStaticBundle = bundle;
+        staticMode = true;
+        return bundle;
+      })
+      .catch(() => null);
   }
+  return staticBundlePromise;
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -64,12 +69,26 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function fetchEditionsList(): Promise<EditionsListPayload> {
+  if (staticMode) {
+    const bundle = await tryLoadStaticBundle();
+    if (!bundle) throw new Error('Static journalism bundle could not be loaded.');
+    const editions: Edition[] = bundle.editions.map(({ stories: _s, rejectedStories: _r, ...ed }) => ed);
+    return {
+      editions,
+      stats: {
+        totalEditions: editions.length,
+        totalStories: bundle.editions.reduce((s, e) => s + e.stories.length, 0),
+        totalTweets: bundle.tweets.length,
+        totalApifySpendUsd: 0,
+      },
+    };
+  }
   try {
     return await apiJson<EditionsListPayload>('/api/editions');
   } catch {
     const bundle = await tryLoadStaticBundle();
     if (!bundle) throw new Error('Backend server is unreachable and no static bundle was found.');
-    const editions: Edition[] = bundle.editions.map(({ stories: _s, ...ed }) => ed);
+    const editions: Edition[] = bundle.editions.map(({ stories: _s, rejectedStories: _r, ...ed }) => ed);
     return {
       editions,
       stats: {
@@ -83,12 +102,12 @@ export async function fetchEditionsList(): Promise<EditionsListPayload> {
 }
 
 export async function fetchEdition(date?: string): Promise<EditionWithStories> {
-  if (staticMode && cachedStaticBundle) {
-    const found = date
-      ? cachedStaticBundle.editions.find((e) => e.date === date)
-      : cachedStaticBundle.editions[0];
-    if (!found) throw new Error('Edition not found in static bundle.');
-    return found;
+  if (staticMode) {
+    const bundle = await tryLoadStaticBundle();
+    if (!bundle || bundle.editions.length === 0) {
+      throw new Error('Edition not found in static bundle.');
+    }
+    return (date ? bundle.editions.find((e) => e.date === date) : bundle.editions[0]) || bundle.editions[0];
   }
 
   try {
