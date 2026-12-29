@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bookmark, CheckCircle2, Clock } from 'lucide-react';
+import { Bookmark, CheckCircle2, Clock, Maximize2 } from 'lucide-react';
 import { Story } from '../../shared/types';
 import {
   Language,
@@ -14,7 +14,7 @@ interface StoryCardProps {
   lang: Language;
   story: Story;
   showCategoryBadge?: boolean;
-  onOpen: (story: Story) => void;
+  onOpen: (story: Story, focusMode?: boolean) => void;
   onToggleBookmark: (story: Story, e: React.MouseEvent) => void;
 }
 
@@ -95,13 +95,25 @@ export const StoryCard: React.FC<StoryCardProps> = ({
           </span>
         </div>
 
-        <button
-          className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
-          onClick={(e) => onToggleBookmark(story, e)}
-          title={story.bookmarked ? t.savedBtn : t.save}
-        >
-          <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
-        </button>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button
+            className="icon-btn-subtle"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen(story, true);
+            }}
+            title={t.focusRead}
+          >
+            <Maximize2 size={13} />
+          </button>
+          <button
+            className={`icon-btn-subtle ${story.bookmarked ? 'active' : ''}`}
+            onClick={(e) => onToggleBookmark(story, e)}
+            title={story.bookmarked ? t.savedBtn : t.save}
+          >
+            <Bookmark size={14} fill={story.bookmarked ? 'currentColor' : 'none'} />
+          </button>
+        </div>
       </div>
     </article>
   );

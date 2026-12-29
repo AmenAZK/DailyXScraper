@@ -4,13 +4,11 @@ import {
   Flame,
   Languages,
   ListOrdered,
-  Moon,
   Play,
   Radio,
   Search,
   Settings,
   ShieldAlert,
-  Sun,
 } from 'lucide-react';
 import { CategoryDefinition, Edition } from '../../shared/types';
 import {
@@ -19,6 +17,7 @@ import {
   formatEditorialDate,
   translateCategoryName,
 } from '../i18n';
+import { THEME_OPTIONS, ThemeMode } from '../theme';
 
 export type ActiveView =
   | { kind: 'frontpage' }
@@ -47,8 +46,9 @@ interface MastheadProps {
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSearchSubmit: () => void;
-  theme: 'light' | 'dark';
-  onToggleTheme: () => void;
+  theme: ThemeMode;
+  onChangeTheme: (theme: ThemeMode) => void;
+  isScrolled: boolean;
   schedulerEnabled: boolean;
   schedulerCron: string;
   isRunning: boolean;
@@ -75,7 +75,8 @@ export const Masthead: React.FC<MastheadProps> = ({
   onSearchChange,
   onSearchSubmit,
   theme,
-  onToggleTheme,
+  onChangeTheme,
+  isScrolled,
   schedulerEnabled,
   schedulerCron,
   isRunning,
@@ -169,13 +170,20 @@ export const Masthead: React.FC<MastheadProps> = ({
               </>
             )}
 
-            <button
-              className="btn btn-icon"
-              onClick={onToggleTheme}
-              title={theme === 'light' ? 'Dark mode' : 'Light mode'}
-            >
-              {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
-            </button>
+            {/* 4-THEME SWITCHER (Broadsheet / Sepia / Midnight / AMOLED) */}
+            <div className="theme-switcher" role="group" aria-label={t.themeLabel}>
+              {THEME_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`theme-swatch-btn ${theme === opt.id ? 'active' : ''}`}
+                  style={{ backgroundColor: opt.swatchBg }}
+                  title={lang === 'fr' ? opt.labelFr : opt.labelEn}
+                  aria-label={lang === 'fr' ? opt.labelFr : opt.labelEn}
+                  onClick={() => onChangeTheme(opt.id)}
+                />
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -226,7 +234,7 @@ export const Masthead: React.FC<MastheadProps> = ({
         </div>
       </header>
 
-      <nav className="section-nav" aria-label="Newspaper sections">
+      <nav className={`section-nav ${isScrolled ? 'is-scrolled' : ''}`} aria-label="Newspaper sections">
         <div className="container section-nav-inner">
           <button
             className={`nav-pill ${activeView.kind === 'frontpage' ? 'active' : ''}`}

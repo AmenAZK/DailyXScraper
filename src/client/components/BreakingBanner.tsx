@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, Bookmark, Clock, Flame, Zap } from 'lucide-react';
+import { ArrowRight, Bookmark, Clock, Flame, Maximize2, Zap } from 'lucide-react';
 import { Story } from '../../shared/types';
 import { Language, UI_COPY, translateCategoryName, verificationLabel } from '../i18n';
 import { SchematicPreviewStrip } from './ExplainerCard';
@@ -8,7 +8,7 @@ interface BreakingBannerProps {
   lang: Language;
   importantStories: Story[];
   fallbackStories: Story[];
-  onOpenStory: (story: Story) => void;
+  onOpenStory: (story: Story, focusMode?: boolean) => void;
   onToggleBookmark: (story: Story, e: React.MouseEvent) => void;
 }
 
@@ -37,18 +37,20 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
           <Zap size={13} />
           {t.importantWire}
         </span>
-        <div className="ticker-items">
-          {tickerStories.map((s, idx) => (
-            <React.Fragment key={s.id}>
-              {idx > 0 && <span style={{ color: 'var(--rule-subtle)' }}>•</span>}
-              <button className="ticker-link" onClick={() => onOpenStory(s)}>
-                <strong style={{ color: 'var(--accent-breaking)', marginRight: 5 }}>
-                  [{translateCategoryName(s.category, lang)}]
-                </strong>
-                {s.headline}
-              </button>
-            </React.Fragment>
-          ))}
+        <div className="ticker-viewport">
+          <div className="ticker-marquee">
+            {[...tickerStories, ...tickerStories].map((s, idx) => (
+              <React.Fragment key={`${s.id}-${idx}`}>
+                {idx > 0 && <span style={{ color: 'var(--rule-subtle)' }}>•</span>}
+                <button className="ticker-link" onClick={() => onOpenStory(s)}>
+                  <strong style={{ color: 'var(--accent-breaking)', marginRight: 5 }}>
+                    [{translateCategoryName(s.category, lang)}]
+                  </strong>
+                  {s.headline}
+                </button>
+              </React.Fragment>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -125,6 +127,16 @@ export const BreakingBanner: React.FC<BreakingBannerProps> = ({
               </div>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button
+                  className="btn"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenStory(lead, true);
+                  }}
+                >
+                  <Maximize2 size={12} /> {t.focusRead}
+                </button>
                 <button
                   className={`icon-btn-subtle ${lead.bookmarked ? 'active' : ''}`}
                   onClick={(e) => onToggleBookmark(lead, e)}
