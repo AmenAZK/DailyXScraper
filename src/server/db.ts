@@ -7,11 +7,13 @@ import {
   Edition,
   EditionTranslation,
   EditionWithStories,
+  MarketIndicator,
   RawTweet,
   ScrapeRun,
   Story,
   StoryDeepAnalysis,
   StoryExplainer,
+  StoryScope,
   StoryTranslation,
   VerificationSource,
   VerificationStatus,
@@ -458,6 +460,9 @@ function initializeSchema(db: DatabaseSync): void {
   if (!colNames.has('audio_chapters_fr')) {
     db.exec('ALTER TABLE stories ADD COLUMN audio_chapters_fr TEXT;');
   }
+  if (!colNames.has('scope')) {
+    db.exec("ALTER TABLE stories ADD COLUMN scope TEXT NOT NULL DEFAULT 'international';");
+  }
 
   const editionCols = db.prepare('PRAGMA table_info(editions)').all() as Array<{ name: string }>;
   const edColNames = new Set(editionCols.map((c) => c.name));
@@ -472,6 +477,9 @@ function initializeSchema(db: DatabaseSync): void {
   }
   if (!edColNames.has('audio_duration_sec')) {
     db.exec('ALTER TABLE editions ADD COLUMN audio_duration_sec INTEGER;');
+  }
+  if (!edColNames.has('market_pulse')) {
+    db.exec('ALTER TABLE editions ADD COLUMN market_pulse TEXT;');
   }
 }
 
@@ -785,6 +793,9 @@ function mapRowToEdition(row: Record<string, unknown>): Edition {
     importantCount: Number(row.important_count || 0),
     tweetCount: Number(row.tweet_count || 0),
     aiProviderUsed: String(row.ai_provider_used || 'heuristic'),
+    marketPulse: row.market_pulse
+      ? safeJsonParse<MarketIndicator[] | undefined>(row.market_pulse, undefined)
+      : undefined,
     translations: row.translations
       ? safeJsonParse<{ fr?: EditionTranslation } | undefined>(row.translations, undefined)
       : undefined,
@@ -816,6 +827,7 @@ function mapRowToStory(row: Record<string, unknown>, hydrateSources = true): Sto
       ? safeJsonParse<StoryDeepAnalysis | undefined>(row.deep_analysis, undefined)
       : undefined,
     category: String(row.category),
+    scope: (row.scope === 'national' ? 'national' : 'international') as StoryScope,
     isImportant: Boolean(row.is_important),
     importanceScore: Number(row.importance_score || 50),
     readingRank: Number(row.reading_rank || 99),
@@ -910,9 +922,9 @@ export function saveEditionAndStories(
     db.prepare(`
       INSERT INTO editions (
         date, edition_number, title, executive_brief, top_themes, editorial_note,
-        is_demo, story_count, important_count, tweet_count, ai_provider_used, translations,
+        is_demo, story_count, important_count, tweet_count, ai_provider_used, market_pulse, translations,
         audio_url_en, audio_url_fr, audio_duration_sec, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(date) DO UPDATE SET
         title = excluded.title,
         executive_brief = excluded.executive_brief,
@@ -923,6 +935,7 @@ export function saveEditionAndStories(
         important_count = excluded.important_count,
         tweet_count = excluded.tweet_count,
         ai_provider_used = excluded.ai_provider_used,
+        market_pulse = excluded.market_pulse,
         translations = excluded.translations,
         audio_url_en = excluded.audio_url_en,
         audio_url_fr = excluded.audio_url_fr,
@@ -940,6 +953,7 @@ export function saveEditionAndStories(
       publishedStories.filter((s) => s.isImportant).length,
       edition.tweetCount,
       edition.aiProviderUsed,
+      edition.marketPulse ? JSON.stringify(edition.marketPulse) : null,
       edition.translations ? JSON.stringify(edition.translations) : null,
       edition.audioUrlEn ?? null,
       edition.audioUrlFr ?? null,
@@ -953,11 +967,11 @@ export function saveEditionAndStories(
     const insertStory = db.prepare(`
       INSERT INTO stories (
         id, edition_date, slug, headline, dek, summary, body_paragraphs, why_it_matters,
-        key_points, explainer, deep_analysis, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
+        key_points, explainer, deep_analysis, category, scope, is_important, importance_score, reading_rank, priority_tier, priority_reason,
         urgency, tags, read_time_minutes, source_tweet_ids,
         verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
         translations, audio_url_en, audio_url_fr, audio_duration_sec, audio_chapters_en, audio_chapters_fr, bookmarked, is_read, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const updateTweetRef = db.prepare('UPDATE tweets SET used_in_story_id = ? WHERE id = ?');
@@ -982,6 +996,7 @@ export function saveEditionAndStories(
         s.explainer ? JSON.stringify(s.explainer) : null,
         s.deepAnalysis ? JSON.stringify(s.deepAnalysis) : null,
         s.category,
+        s.scope === 'national' ? 'national' : 'international',
         s.isImportant ? 1 : 0,
         s.importanceScore,
         s.readingRank,
@@ -1263,5 +1278,254 @@ export function getStatsSummary(): {
     totalStories: Number(st.c || 0),
     totalTweets: Number(tw.c || 0),
     totalApifySpendUsd: Number(Number(cost.s || 0).toFixed(4)),
+  };
+}
+
+export interface MergeArchiveResult {
+  mergedEditions: string[];
+  mergedStories: number;
+  mergedTweets: number;
+  copiedAudioFiles: number;
+  skippedExistingEditions: string[];
+}
+
+/**
+ * Safely merges missing non-demo past editions, stories, tweets, and audio files from another
+ * SQLite database (e.g. a legacy actions/cache DB or backup) into the active database WITHOUT
+ * ever overwriting existing dates in the active database.
+ */
+export function mergeMissingEditionsFromDb(
+  sourceDbPath: string,
+  targetAudioDir = path.join(path.dirname(DB_PATH), 'audio'),
+): MergeArchiveResult {
+  const resolvedSrc = path.resolve(sourceDbPath);
+  const check = verifyDatabaseIntegrity(resolvedSrc);
+  if (!check.ok) {
+    throw new Error(`Cannot merge source DB "${resolvedSrc}": ${check.error || check.integrityOutput}`);
+  }
+
+  const targetDb = getDb();
+  const srcDb = new DatabaseSync(resolvedSrc, { readOnly: true });
+
+  const mergedEditions: string[] = [];
+  const skippedExistingEditions: string[] = [];
+  let mergedStories = 0;
+  let mergedTweets = 0;
+  let copiedAudioFiles = 0;
+
+  try {
+    const existingDates = new Set(
+      (targetDb.prepare('SELECT date FROM editions WHERE is_demo = 0').all() as Array<{ date: string }>).map(
+        (r) => r.date,
+      ),
+    );
+
+    const srcEditions = srcDb
+      .prepare('SELECT * FROM editions WHERE is_demo = 0 ORDER BY date ASC')
+      .all() as Record<string, unknown>[];
+
+    const audioToCopy = new Set<string>();
+
+    runInTransaction(targetDb, () => {
+      // Remove demo placeholder if we're importing real past editions
+      if (srcEditions.length > 0) {
+        targetDb.prepare('DELETE FROM editions WHERE is_demo = 1').run();
+      }
+
+      const insertEd = targetDb.prepare(`
+        INSERT INTO editions (
+          date, edition_number, title, executive_brief, top_themes, editorial_note,
+          is_demo, story_count, important_count, tweet_count, ai_provider_used, market_pulse, translations,
+          audio_url_en, audio_url_fr, audio_duration_sec, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const insertStory = targetDb.prepare(`
+        INSERT OR IGNORE INTO stories (
+          id, edition_date, slug, headline, dek, summary, body_paragraphs, why_it_matters,
+          key_points, explainer, deep_analysis, category, scope, is_important, importance_score,
+          reading_rank, priority_tier, priority_reason, urgency, tags, read_time_minutes,
+          source_tweet_ids, verification_status, verification_confidence, verification_summary,
+          verification_query, verification_sources, is_published, translations,
+          audio_url_en, audio_url_fr, audio_duration_sec, audio_chapters_en, audio_chapters_fr,
+          bookmarked, is_read, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const insertTweet = targetDb.prepare(`
+        INSERT OR IGNORE INTO tweets (
+          id, author_handle, author_name, author_avatar, author_verified, author_followers,
+          text, url, posted_at, scraped_at, likes, reposts, replies, quotes, bookmarks, views,
+          media_urls, external_urls, quoted_author, quoted_text, is_reply, is_repost,
+          source, source_channel, pre_score, used_in_story_id, filter_note
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      for (const ed of srcEditions) {
+        const date = String(ed.date);
+        if (existingDates.has(date)) {
+          skippedExistingEditions.push(date);
+          continue;
+        }
+
+        insertEd.run(
+          date,
+          Number(ed.edition_number || 1),
+          String(ed.title || `Edition — ${date}`),
+          String(ed.executive_brief || ''),
+          String(ed.top_themes || '[]'),
+          String(ed.editorial_note || ''),
+          Number(ed.story_count || 0),
+          Number(ed.important_count || 0),
+          Number(ed.tweet_count || 0),
+          String(ed.ai_provider_used || 'heuristic'),
+          ed.market_pulse !== undefined ? (ed.market_pulse as string | null) : null,
+          ed.translations !== undefined ? (ed.translations as string | null) : null,
+          ed.audio_url_en ? String(ed.audio_url_en) : null,
+          ed.audio_url_fr ? String(ed.audio_url_fr) : null,
+          ed.audio_duration_sec !== null && ed.audio_duration_sec !== undefined
+            ? Number(ed.audio_duration_sec)
+            : null,
+          String(ed.created_at || new Date().toISOString()),
+          String(ed.updated_at || new Date().toISOString()),
+        );
+        mergedEditions.push(date);
+
+        if (ed.audio_url_en) audioToCopy.add(path.basename(String(ed.audio_url_en)));
+        if (ed.audio_url_fr) audioToCopy.add(path.basename(String(ed.audio_url_fr)));
+
+        const srcStories = srcDb
+          .prepare('SELECT * FROM stories WHERE edition_date = ?')
+          .all(date) as Record<string, unknown>[];
+
+        const referencedTweetIds = new Set<string>();
+        for (const s of srcStories) {
+          const res = insertStory.run(
+            String(s.id),
+            date,
+            String(s.slug),
+            String(s.headline),
+            String(s.dek || ''),
+            String(s.summary || ''),
+            String(s.body_paragraphs || '[]'),
+            String(s.why_it_matters || ''),
+            String(s.key_points || '[]'),
+            s.explainer ? String(s.explainer) : null,
+            s.deep_analysis ? String(s.deep_analysis) : null,
+            String(s.category || 'AI Industry'),
+            s.scope === 'national' ? 'national' : 'international',
+            Number(s.is_important || 0),
+            Number(s.importance_score || 50),
+            Number(s.reading_rank || 99),
+            String(s.priority_tier || 'worth_scanning'),
+            String(s.priority_reason || ''),
+            String(s.urgency || 'standard'),
+            String(s.tags || '[]'),
+            Number(s.read_time_minutes || 2),
+            String(s.source_tweet_ids || '[]'),
+            String(s.verification_status || 'corroborated'),
+            Number(s.verification_confidence ?? 75),
+            String(s.verification_summary || ''),
+            String(s.verification_query || ''),
+            String(s.verification_sources || '[]'),
+            s.is_published === undefined ? 1 : Number(s.is_published),
+            s.translations ? String(s.translations) : null,
+            s.audio_url_en ? String(s.audio_url_en) : null,
+            s.audio_url_fr ? String(s.audio_url_fr) : null,
+            s.audio_duration_sec !== null && s.audio_duration_sec !== undefined
+              ? Number(s.audio_duration_sec)
+              : null,
+            s.audio_chapters_en ? String(s.audio_chapters_en) : null,
+            s.audio_chapters_fr ? String(s.audio_chapters_fr) : null,
+            Number(s.bookmarked || 0),
+            Number(s.is_read || 0),
+            String(s.created_at || new Date().toISOString()),
+            String(s.updated_at || new Date().toISOString()),
+          );
+          if (Number(res.changes || 0) > 0) mergedStories += 1;
+          if (s.audio_url_en) audioToCopy.add(path.basename(String(s.audio_url_en)));
+          if (s.audio_url_fr) audioToCopy.add(path.basename(String(s.audio_url_fr)));
+          for (const tid of safeJsonParse<string[]>(s.source_tweet_ids, [])) {
+            referencedTweetIds.add(tid);
+          }
+        }
+
+        for (const tid of referencedTweetIds) {
+          const tw = srcDb.prepare('SELECT * FROM tweets WHERE id = ?').get(tid) as
+            | Record<string, unknown>
+            | undefined;
+          if (!tw) continue;
+          const tRes = insertTweet.run(
+            String(tw.id),
+            String(tw.author_handle),
+            String(tw.author_name),
+            tw.author_avatar ? String(tw.author_avatar) : null,
+            Number(tw.author_verified || 0),
+            tw.author_followers !== null && tw.author_followers !== undefined
+              ? Number(tw.author_followers)
+              : null,
+            String(tw.text),
+            String(tw.url),
+            String(tw.posted_at),
+            String(tw.scraped_at),
+            Number(tw.likes || 0),
+            Number(tw.reposts || 0),
+            Number(tw.replies || 0),
+            Number(tw.quotes || 0),
+            Number(tw.bookmarks || 0),
+            Number(tw.views || 0),
+            String(tw.media_urls || '[]'),
+            String(tw.external_urls || '[]'),
+            tw.quoted_author ? String(tw.quoted_author) : null,
+            tw.quoted_text ? String(tw.quoted_text) : null,
+            Number(tw.is_reply || 0),
+            Number(tw.is_repost || 0),
+            String(tw.source || 'apify'),
+            String(tw.source_channel || 'home'),
+            Number(tw.pre_score || 0),
+            tw.used_in_story_id ? String(tw.used_in_story_id) : null,
+            tw.filter_note ? String(tw.filter_note) : null,
+          );
+          if (Number(tRes.changes || 0) > 0) mergedTweets += 1;
+        }
+      }
+
+      // Re-sequence edition_number cleanly in chronological order (1..N) when new past dates were merged
+      if (mergedEditions.length > 0) {
+        const ordered = targetDb
+          .prepare('SELECT date FROM editions WHERE is_demo = 0 ORDER BY date ASC')
+          .all() as Array<{ date: string }>;
+        const renum = targetDb.prepare('UPDATE editions SET edition_number = ? WHERE date = ?');
+        ordered.forEach((row, idx) => renum.run(idx + 1, row.date));
+      }
+    });
+
+    // Copy any missing referenced audio files from source audio folder
+    const srcAudioDir = path.join(path.dirname(resolvedSrc), 'audio');
+    if (audioToCopy.size > 0 && fs.existsSync(srcAudioDir)) {
+      fs.mkdirSync(targetAudioDir, { recursive: true });
+      for (const fileName of audioToCopy) {
+        const srcFile = path.join(srcAudioDir, fileName);
+        const destFile = path.join(targetAudioDir, fileName);
+        if (fs.existsSync(srcFile) && !fs.existsSync(destFile)) {
+          fs.copyFileSync(srcFile, destFile);
+          copiedAudioFiles += 1;
+        }
+      }
+    }
+  } finally {
+    try {
+      srcDb.close();
+    } catch {
+      // Ignore
+    }
+  }
+
+  return {
+    mergedEditions,
+    mergedStories,
+    mergedTweets,
+    copiedAudioFiles,
+    skippedExistingEditions,
   };
 }

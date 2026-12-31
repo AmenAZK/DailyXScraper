@@ -15,6 +15,10 @@ on:
         description: 'FIRST-RUN ONLY: Allow creating a fresh empty SQLite DB if remote snapshot is missing'
         type: boolean
         default: false
+      fast_mode:
+        description: 'FAST mode (<60s): Skip TTS studio audio recording for rapid breaking publication'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -50,6 +54,25 @@ jobs:
       - name: Build journalism app & server
         run: npm run build
 
+      - name: Probe legacy actions/cache archive (recovers Dec 29-30 editions if present)
+        id: probe_legacy_cache
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: data/
+          key: daily-signal-db-legacy-probe
+          restore-keys: |
+            daily-signal-db-
+
+      - name: Stash recovered legacy DB before durable restore
+        run: |
+          if [ -f data/daily-signal.db ]; then
+            mkdir -p /tmp/legacy-data
+            cp -a data/. /tmp/legacy-data/
+            rm -rf data
+            echo "Stashed legacy actions/cache DB in /tmp/legacy-data/ for safe non-destructive merge."
+          fi
+
       - name: Restore durable SQLite DB (fail-closed gate before any API spend)
         id: restore_db
         env:
@@ -69,6 +92,12 @@ jobs:
             node dist-server/server/cli.js db-restore
           fi
 
+      - name: Merge any missing past editions from legacy cache into durable DB
+        run: |
+          if [ -f /tmp/legacy-data/daily-signal.db ]; then
+            node dist-server/server/cli.js db-merge /tmp/legacy-data/daily-signal.db || echo "Legacy merge skipped (non-fatal)."
+          fi
+
       - name: Sync your public X Following list (only on explicit bootstrap or when requested)
         id: sync_following
         if: ${{ vars.APIFY_MY_HANDLE != '' && (inputs.sync_following == true || (github.event_name == 'workflow_dispatch' && inputs.bootstrap_fresh_db == true && steps.restore_db.outputs.needs_bootstrap == 'true')) }}
@@ -77,18 +106,26 @@ jobs:
           APIFY_MY_HANDLE: ${{ vars.APIFY_MY_HANDLE }}
         run: node dist-server/server/cli.js sync-following "${{ vars.APIFY_MY_HANDLE }}"
 
-      - name: Scrape X (120 posts, Anti-Distraction), Clean, Rank, AI Write, Fact-Check & Auto-Export
+      - name: Scrape $0 Primary Feeds (France/EU + Global) + Live Markets (+ Optional X), Analyze & Export
         id: run_pipeline
         env:
-          SCRAPER_MODE: apify
+          SCRAPER_MODE: ${{ vars.SCRAPER_MODE || 'primary' }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           APIFY_ACTOR_ID: ${{ vars.APIFY_ACTOR_ID || 'scrape.badger/twitter-tweets-scraper' }}
           APIFY_MAX_ITEMS: ${{ vars.APIFY_MAX_ITEMS || '120' }}
           APIFY_MY_HANDLE: ${{ vars.APIFY_MY_HANDLE }}
           APIFY_PERSONAL_ONLY: ${{ vars.APIFY_PERSONAL_ONLY || 'false' }}
+          HOME_COUNTRY: ${{ vars.HOME_COUNTRY || 'FR' }}
+          ENABLE_PRIMARY_FEEDS: 'true'
+          ENABLE_MARKET_DATA: 'true'
           FILTER_DISTRACTION_NOISE: 'true'
           BEAT_INTERNET_CULTURE: ${{ vars.BEAT_INTERNET_CULTURE || 'false' }}
-          EDITORIAL_FOCUS: ${{ vars.EDITORIAL_FOCUS || 'Quietly passed laws & Jan 1 effective-date regulations, major country-level economic & political events, bond yields/tariffs/central banks/market shocks, geopolitics & sanctions, and frontier AI industry moves — aggressively filtering out holiday/New Year distraction fluff' }}
+          SKIP_AUDIO: ${{ inputs.fast_mode == true && 'true' || vars.SKIP_AUDIO || 'false' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          PUBLIC_SITE_URL: ${{ vars.PUBLIC_SITE_URL }}
+          EDITORIAL_FOCUS: ${{ vars.EDITORIAL_FOCUS || 'Quietly passed laws & Jan 1 effective-date regulations (France/EU & Global), major country-level economic & political events, bond yields/tariffs/central banks/market shocks, geopolitics & sanctions, and frontier AI industry moves — aggressively filtering out holiday/New Year distraction fluff' }}
           AI_PROVIDER: auto
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}

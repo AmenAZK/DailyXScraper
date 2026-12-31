@@ -1,12 +1,15 @@
 import {
+  ActionStep,
   BotSettings,
   Edition,
   EditionTranslation,
   MarketImpactItem,
+  PolicyDiffRow,
   Story,
   StoryDeepAnalysis,
   StoryExplainer,
   StoryTranslation,
+  TimelineMilestone,
 } from '../../shared/types.js';
 import { RuntimeSecrets } from '../config.js';
 import { LogFn } from '../scrapers/playwrightScraper.js';
@@ -40,6 +43,70 @@ function normalizeTranslatedDeepAnalysis(
 ): StoryDeepAnalysis | undefined {
   if (!raw && !fallback) return undefined;
   const src = raw || fallback!;
+
+  const historicalTimeline: TimelineMilestone[] = Array.isArray(src.historicalTimeline)
+    ? src.historicalTimeline
+        .map((m) => ({
+          date: String(m?.date || '').trim(),
+          event: String(m?.event || '').trim(),
+        }))
+        .filter((m) => m.date && m.event)
+    : fallback?.historicalTimeline || [];
+
+  const policyDiff: PolicyDiffRow[] = Array.isArray(src.policyDiff)
+    ? src.policyDiff
+        .map((r) => ({
+          dimension: String(r?.dimension || '').trim(),
+          before: String(r?.before || '').trim(),
+          after: String(r?.after || '').trim(),
+          effectiveDate: r?.effectiveDate ? String(r.effectiveDate).trim() : undefined,
+          whoIsAffected: r?.whoIsAffected ? String(r.whoIsAffected).trim() : undefined,
+        }))
+        .filter((r) => r.dimension && r.before && r.after)
+    : fallback?.policyDiff || [];
+
+  const actionPlaybook: ActionStep[] = Array.isArray(src.actionPlaybook)
+    ? src.actionPlaybook
+        .map((step, idx) => {
+          const origStep = fallback?.actionPlaybook?.[idx];
+          const horizon =
+            step?.horizon === 'immediate' ||
+            step?.horizon === 'this_week' ||
+            step?.horizon === 'this_month' ||
+            step?.horizon === 'watch'
+              ? step.horizon
+              : origStep?.horizon || 'this_week';
+          const type =
+            step?.type === 'market' ||
+            step?.type === 'legal_tax' ||
+            step?.type === 'strategy' ||
+            step?.type === 'monitor'
+              ? step.type
+              : origStep?.type || 'monitor';
+          return {
+            horizon: horizon as ActionStep['horizon'],
+            type: type as ActionStep['type'],
+            action: String(step?.action || origStep?.action || '').trim(),
+            trigger: String(step?.trigger || origStep?.trigger || '').trim() || undefined,
+            tickers: origStep?.tickers || step?.tickers,
+          };
+        })
+        .filter((s) => s.action.length > 0)
+    : fallback?.actionPlaybook || [];
+
+  // Always preserve REAL chart points, latestValue, symbol & tvSymbol from fallback while translating chart labels
+  const chart = fallback?.chart
+    ? {
+        ...fallback.chart,
+        title: String(src.chart?.title || fallback.chart.title).trim(),
+        interpretation: String(
+          src.chart?.interpretation || fallback.chart.interpretation,
+        ).trim(),
+        keyLevelNote:
+          String(src.chart?.keyLevelNote || fallback.chart.keyLevelNote || '').trim() || undefined,
+      }
+    : undefined;
+
   return {
     rootCauses: Array.isArray(src.rootCauses)
       ? src.rootCauses.map(String).filter(Boolean)
@@ -74,13 +141,26 @@ function normalizeTranslatedDeepAnalysis(
     whatToWatch: Array.isArray(src.whatToWatch)
       ? src.whatToWatch.map(String).filter(Boolean)
       : fallback?.whatToWatch || [],
+    ...(historicalTimeline.length > 0 ? { historicalTimeline } : {}),
+    ...(src.historicalParallel || fallback?.historicalParallel
+      ? {
+          historicalParallel: String(
+            src.historicalParallel || fallback?.historicalParallel || '',
+          ).trim(),
+        }
+      : {}),
+    ...(policyDiff.length > 0 ? { policyDiff } : {}),
+    ...(src.localImpact || fallback?.localImpact
+      ? { localImpact: String(src.localImpact || fallback?.localImpact || '').trim() }
+      : {}),
+    ...(chart ? { chart } : {}),
+    ...(actionPlaybook.length > 0 ? { actionPlaybook } : {}),
   };
 }
 
 /**
- * Translates the edition briefing and all deep-dive stories (including analogies,
- * visual schematics, root causes, consequences, cross-market impacts, and Q&As)
- * into natural French in compact 3-story batches so deep articles never truncate.
+ * Translates the edition briefing and all deep-dive stories into natural French
+ * in PARALLEL batches (concurrency=3 -> ~3x faster!).
  */
 export async function translateEditionToFrench(
   edition: Edition,
@@ -104,9 +184,28 @@ export async function translateEditionToFrench(
   let lastProvider = '';
 
   const BATCH_SIZE = 2;
+  const batches: Array<{ startIdx: number; items: Story[] }> = [];
   for (let i = 0; i < allStories.length; i += BATCH_SIZE) {
-    const batch = allStories.slice(i, i + BATCH_SIZE);
-    const includeEdition = i === 0;
+    batches.push({ startIdx: i, items: allStories.slice(i, i + BATCH_SIZE) });
+  }
+
+  const processBatch = async (batchObj: { startIdx: number; items: Story[] }) => {
+    const { startIdx, items: batch } = batchObj;
+    const includeEdition = startIdx === 0;
+
+    // Strip heavy numeric chart points array from LLM translation payload (re-attached from real data!)
+    const stripChartPoints = (deep?: StoryDeepAnalysis) => {
+      if (!deep) return undefined;
+      if (!deep.chart) return deep;
+      return {
+        ...deep,
+        chart: {
+          title: deep.chart.title,
+          interpretation: deep.chart.interpretation,
+          keyLevelNote: deep.chart.keyLevelNote,
+        },
+      };
+    };
 
     const inputPayload: Record<string, unknown> = {
       ...(includeEdition
@@ -130,24 +229,24 @@ export async function translateEditionToFrench(
         priorityReason: s.priorityReason,
         verificationSummary: s.verificationSummary,
         explainer: s.explainer,
-        deepAnalysis: s.deepAnalysis,
+        deepAnalysis: stripChartPoints(s.deepAnalysis),
       })),
     };
 
     try {
       log(
-        `Translating stories ${i + 1}–${Math.min(i + BATCH_SIZE, allStories.length)}/${allStories.length} into journalistic French...`,
+        `Translating stories ${startIdx + 1}–${Math.min(startIdx + BATCH_SIZE, allStories.length)}/${allStories.length} into journalistic French...`,
       );
       const result = await generateStructuredJson<FrenchBatchOutput>(
         {
-          systemPrompt: `You are the French Managing Editor for a prestigious tech, AI, macroeconomics, and geopolitics broadsheet newspaper (style: Le Monde / Les Échos).
+          systemPrompt: `You are the French Managing Editor for a prestigious macroeconomics, law/policy, geopolitics, and AI broadsheet newspaper (style: Le Monde / Les Échos).
 Translate the provided English journalism content into natural, crisp, idiomatic French.
 
 RULES:
-1. Preserve exact story "id" values, "@handles", proper names (OpenAI, Claude, Gemini, NVIDIA, VRAM, Fed), and "direction" enum values ("bullish" | "bearish" | "mixed" | "watch") EXACTLY as given!
+1. Preserve exact story "id" values, "@handles", tickers, proper names (OpenAI, Claude, Gemini, NVIDIA, Fed, BCE, OAT, CAC 40), and enum values ("bullish"|"bearish"|"mixed"|"watch", "immediate"|"this_week"|"this_month"|"watch", "market"|"legal_tax"|"strategy"|"monitor") EXACTLY as given!
 2. Adapt analogies so they sound natural and vivid in French.
-3. Keep schematicSteps labels short (2-5 words) so visual flow arrows (Étape 1 --> Étape 2 --> Étape 3) stay crisp.
-4. Translate all deepAnalysis fields (rootCauses, shortTermConsequences, longTermConsequences, marketImpacts, keyQuestions, whatToWatch) completely and accurately.
+3. Keep schematicSteps labels short (2-5 words).
+4. Translate ALL deepAnalysis fields completely (rootCauses, historicalTimeline, historicalParallel, policyDiff, localImpact, chart.title/interpretation/keyLevelNote, actionPlaybook, shortTermConsequences, longTermConsequences, marketImpacts, keyQuestions, whatToWatch).
 5. Return ONLY valid JSON matching the exact input keys (${includeEdition ? '"edition" and "stories"' : '"stories"'}).`,
           userPrompt: JSON.stringify(inputPayload),
           maxTokens: 15000,
@@ -156,11 +255,7 @@ RULES:
         secrets,
       );
 
-      if (!result?.data) {
-        if (i === 0) log('Skipping French translation (no LLM provider configured).');
-        break;
-      }
-
+      if (!result?.data) return;
       lastProvider = result.providerLabel;
 
       if (includeEdition && result.data.edition) {
@@ -224,9 +319,15 @@ RULES:
       }
     } catch (err) {
       log(
-        `French translation batch skipped (${err instanceof Error ? err.message : String(err)}).`,
+        `French translation batch ${startIdx + 1} skipped (${err instanceof Error ? err.message : String(err)}).`,
       );
     }
+  };
+
+  // Run up to 3 translation batches concurrently
+  const CONCURRENCY = 3;
+  for (let i = 0; i < batches.length; i += CONCURRENCY) {
+    await Promise.all(batches.slice(i, i + CONCURRENCY).map(processBatch));
   }
 
   const attachFr = (s: Story): Story => {

@@ -57,6 +57,9 @@ export const StoryCard: React.FC<StoryCardProps> = ({
       <div>
         <div className="meta-row">
           <span className="rank-pill">#{story.readingRank}</span>
+          <span className={`badge ${story.scope === 'national' ? 'badge-scope-national' : 'badge-scope-intl'}`}>
+            {story.scope === 'national' ? '🇫🇷 FR' : '🌍 Global'}
+          </span>
           <span className={`badge ${tier.className}`}>{tier.shortLabel}</span>
           <span className={`badge ${ver.className}`}>{ver.label}</span>
           {showCategoryBadge && (
@@ -65,6 +68,16 @@ export const StoryCard: React.FC<StoryCardProps> = ({
             </span>
           )}
           <span className="badge badge-score">{story.importanceScore}/100</span>
+          {story.deepAnalysis?.chart && (
+            <span className="badge badge-micro-feature">
+              📊 {lang === 'fr' ? 'Graph' : 'Chart'}
+            </span>
+          )}
+          {story.deepAnalysis?.actionPlaybook && story.deepAnalysis.actionPlaybook.length > 0 && (
+            <span className="badge badge-micro-action">
+              ⚡ {lang === 'fr' ? 'Agir' : 'Act'}
+            </span>
+          )}
           {story.isRead && (
             <span
               style={{

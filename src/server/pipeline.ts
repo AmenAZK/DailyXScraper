@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PipelineProgressEvent, ScrapeRun } from '../shared/types.js';
+import { dispatchFastAlerts } from './alerts.js';
 import {
   createScrapeRun,
   deleteDemoData,
@@ -20,6 +21,7 @@ import { generateEditionAudiobooks } from './ai/narrator.js';
 import { translateEditionToFrench } from './ai/translator.js';
 import { exportStaticWebsite } from './exportStatic.js';
 import { factCheckAndGateStories } from './pipeline/factChecker.js';
+import { fetchLiveMarketPulse } from './scrapers/marketDataScraper.js';
 import { runScrapers } from './scrapers/index.js';
 
 export const pipelineEvents = new EventEmitter();
@@ -67,6 +69,7 @@ function emitProgress(
 
 export async function runFullPipeline(
   trigger: ScrapeRun['trigger'] = 'manual',
+  options: { fastMode?: boolean } = {},
 ): Promise<{
   runId: number;
   editionDate: string;
@@ -79,6 +82,7 @@ export async function runFullPipeline(
     throw new Error(`A pipeline run (#${activeRunId}) is already in progress.`);
   }
 
+  const skipAudio = Boolean(options.fastMode) || process.env.SKIP_AUDIO === 'true';
   const settings = loadSettings();
   const secrets = loadSecrets();
   const initialProvider = resolveActiveProvider(settings, secrets);
@@ -91,17 +95,25 @@ export async function runFullPipeline(
     emitProgress(
       run.id,
       'starting',
-      `Starting ${trigger} run (${settings.scraperMode} scraper, ${initialProvider} desk)...`,
+      `Starting ${trigger} run (${settings.scraperMode} + primary feeds + live markets, ${initialProvider} desk${skipAudio ? ', FAST mode' : ''})...`,
       5,
       logs,
     );
 
-    // 1. Scrape fresh X feed posts
-    emitProgress(run.id, 'scraping', `Scraping X feed via ${settings.scraperMode}...`, 15, logs);
-    const { tweets: scrapedTweets, estimatedCostUsd } = await runScrapers(
-      settings,
-      secrets,
-      (msg) => emitProgress(run.id, 'scraping', msg, 32, logs),
+    // 1. Scrape X + $0 Primary Official/Wire Feeds + $0 Live Market Pulse concurrently
+    emitProgress(
+      run.id,
+      'scraping',
+      `Scraping X (${settings.scraperMode}) + France/EU/Global primary feeds + live market series in parallel...`,
+      15,
+      logs,
+    );
+    const {
+      tweets: scrapedTweets,
+      marketPulse,
+      estimatedCostUsd,
+    } = await runScrapers(settings, secrets, (msg) =>
+      emitProgress(run.id, 'scraping', msg, 32, logs),
     );
 
     if (scrapedTweets.length === 0) {
@@ -171,6 +183,7 @@ export async function runFullPipeline(
       settings,
       secrets,
       (msg) => emitProgress(run.id, 'writing', msg, 82, logs),
+      marketPulse,
     );
 
     // 4.5. Reverse-search Fact-Checking & Recency Gate BEFORE publishing
@@ -178,7 +191,7 @@ export async function runFullPipeline(
       run.id,
       'writing',
       `Running reverse-search fact-check & recency verification on ${draftedStories.length} drafted stories...`,
-      88,
+      86,
       logs,
     );
     const gate = await factCheckAndGateStories(
@@ -186,7 +199,7 @@ export async function runFullPipeline(
       deskInput,
       settings,
       secrets,
-      (msg) => emitProgress(run.id, 'writing', msg, 92, logs),
+      (msg) => emitProgress(run.id, 'writing', msg, 88, logs),
     );
 
     // Guarantee edition doesn't publish empty if every single story was uncorroborated developing chatter
@@ -195,11 +208,11 @@ export async function runFullPipeline(
     const rejectedStories =
       gate.published.length > 0 ? gate.rejected : gate.rejected.slice(3);
 
-    // 4.7. Deep Analytical Journalism Enrichment (5-6 rich paragraphs, root causes, consequences, cross-market ripples, key Q&As)
+    // 4.7. Deep Analytical Journalism Enrichment (parallel batches: history, diffs, real charts, France impact & Action Playbooks)
     emitProgress(
       run.id,
       'writing',
-      `Deep Analyst expanding ${basePublishedStories.length} verified stories (causes, consequences, cross-market ripples, Q&A)...`,
+      `Deep Analyst expanding ${basePublishedStories.length} verified stories in parallel (history, diffs, charts, France impact & Action Playbooks)...`,
       90,
       logs,
     );
@@ -209,20 +222,22 @@ export async function runFullPipeline(
       settings,
       secrets,
       (msg) => emitProgress(run.id, 'writing', msg, 92, logs),
+      marketPulse,
     );
 
     const verifiedEdition = {
       ...edition,
+      marketPulse: marketPulse.length > 0 ? marketPulse : undefined,
       storyCount: publishedStories.length,
       importantCount: publishedStories.filter((s) => s.isImportant).length,
-      editorialNote: `${edition.editorialNote ? `${edition.editorialNote} ` : ''}Fact-Check Gate: ${publishedStories.length} verified/passed, ${rejectedStories.length} blocked (${gate.summary.recycledBlocked} recycled old slop, ${gate.summary.fakeOrUnverifiedBlocked} unverified/fake).`,
+      editorialNote: `${edition.editorialNote ? `${edition.editorialNote} ` : ''}Fact-Check Gate: ${publishedStories.length} verified/passed, ${rejectedStories.length} blocked (${gate.summary.recycledBlocked} recycled slop, ${gate.summary.fakeOrUnverifiedBlocked} unverified/fake).`,
     };
 
-    // 4.8. Generate native French edition (EN + FR bilingual static bundle)
+    // 4.8. Generate native French edition (EN + FR bilingual static bundle) in parallel batches
     emitProgress(
       run.id,
       'writing',
-      'Preparing bilingual French edition (FR)...',
+      'Preparing bilingual French edition (FR) in parallel...',
       93,
       logs,
     );
@@ -235,26 +250,40 @@ export async function runFullPipeline(
       (msg) => emitProgress(run.id, 'writing', msg, 94, logs),
     );
 
-    // 4.9. Generate studio audiobook MP3s (EN + FR) via Gemini Native TTS ($0)
-    emitProgress(
-      run.id,
-      'writing',
-      'Recording studio audiobook narrations (EN + FR)...',
-      95,
-      logs,
-    );
-    const narrated = await generateEditionAudiobooks(
-      bilingual.edition,
-      bilingual.publishedStories,
-      secrets,
-      (msg) => emitProgress(run.id, 'writing', msg, 96, logs),
-    );
+    // 4.9. Studio audiobook MP3s (skipped in --fast / SKIP_AUDIO=true mode for sub-60s turnaround)
+    let narrated = {
+      edition: bilingual.edition,
+      publishedStories: bilingual.publishedStories,
+    };
+    if (skipAudio) {
+      emitProgress(
+        run.id,
+        'writing',
+        'FAST mode active — skipping studio TTS audio recording for rapid publication.',
+        96,
+        logs,
+      );
+    } else {
+      emitProgress(
+        run.id,
+        'writing',
+        'Recording studio audiobook narrations (EN + FR)...',
+        95,
+        logs,
+      );
+      narrated = await generateEditionAudiobooks(
+        bilingual.edition,
+        bilingual.publishedStories,
+        secrets,
+        (msg) => emitProgress(run.id, 'writing', msg, 96, logs),
+      );
+    }
 
     // 5. Publish ONLY verified/passing stories to front page (and save blocked stories to audit log)
     emitProgress(
       run.id,
       'publishing',
-      `Publishing ${narrated.publishedStories.length} verified EN+FR stories with studio audio (${bilingual.rejectedStories.length} blocked) to ${settings.publicationName}...`,
+      `Publishing ${narrated.publishedStories.length} verified EN+FR stories (${bilingual.rejectedStories.length} blocked) to ${settings.publicationName}...`,
       97,
       logs,
     );
@@ -262,6 +291,11 @@ export async function runFullPipeline(
       narrated.edition,
       narrated.publishedStories,
       bilingual.rejectedStories,
+    );
+
+    // 5.5. Optional Fast-Action Telegram / Discord Push Alerts
+    await dispatchFastAlerts(narrated.edition, narrated.publishedStories, (msg) =>
+      emitProgress(run.id, 'publishing', msg, 97, logs),
     );
 
     // 6. Optional auto-export to standalone static journalism website (dist-static/)
@@ -329,7 +363,9 @@ export async function runFullPipeline(
 /**
  * Re-run only the Editorial Desk over already-stored tweets (zero scraping / zero Apify cost).
  */
-export async function rebuildEditionFromStoredTweets(): Promise<{
+export async function rebuildEditionFromStoredTweets(
+  options: { fastMode?: boolean } = {},
+): Promise<{
   editionDate: string;
   storiesGenerated: number;
   providerUsed: string;
@@ -338,6 +374,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
     throw new Error(`A pipeline run (#${activeRunId}) is already in progress.`);
   }
 
+  const skipAudio = Boolean(options.fastMode) || process.env.SKIP_AUDIO === 'true';
   const settings = loadSettings();
   const secrets = loadSecrets();
   const initialProvider = resolveActiveProvider(settings, secrets);
@@ -350,10 +387,17 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
     emitProgress(
       run.id,
       'filtering',
-      `Loading stored tweets from last ${settings.lookbackHours}h for editorial rebuild...`,
+      `Loading stored signals from last ${settings.lookbackHours}h & refreshing live market data ($0)...`,
       25,
       logs,
     );
+
+    const marketPulse =
+      settings.enableMarketData === false
+        ? []
+        : await fetchLiveMarketPulse((msg) => emitProgress(run.id, 'filtering', msg, 30, logs)).catch(
+            () => [],
+          );
 
     let windowTweets = getRecentTweets(settings.lookbackHours, false, 600);
     if (windowTweets.length === 0) {
@@ -396,6 +440,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       settings,
       secrets,
       (msg) => emitProgress(run.id, 'writing', msg, 72, logs),
+      marketPulse,
     );
 
     emitProgress(
@@ -410,7 +455,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       deskInput,
       settings,
       secrets,
-      (msg) => emitProgress(run.id, 'writing', msg, 92, logs),
+      (msg) => emitProgress(run.id, 'writing', msg, 86, logs),
     );
 
     const basePublishedRebuild =
@@ -421,7 +466,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
     emitProgress(
       run.id,
       'writing',
-      `Deep Analyst expanding ${basePublishedRebuild.length} verified stories (causes, consequences, cross-market ripples, Q&A)...`,
+      `Deep Analyst expanding ${basePublishedRebuild.length} verified stories in parallel (history, diffs, charts, France impact & Action Playbooks)...`,
       88,
       logs,
     );
@@ -431,10 +476,12 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       settings,
       secrets,
       (msg) => emitProgress(run.id, 'writing', msg, 91, logs),
+      marketPulse,
     );
 
     const verifiedEditionRebuild = {
       ...edition,
+      marketPulse: marketPulse.length > 0 ? marketPulse : undefined,
       storyCount: publishedStories.length,
       importantCount: publishedStories.filter((s) => s.isImportant).length,
       editorialNote: `${edition.editorialNote ? `${edition.editorialNote} ` : ''}Fact-Check Gate: ${publishedStories.length} verified/passed, ${rejectedStories.length} blocked (${gate.summary.recycledBlocked} recycled old slop, ${gate.summary.fakeOrUnverifiedBlocked} unverified/fake).`,
@@ -443,7 +490,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
     emitProgress(
       run.id,
       'writing',
-      'Preparing bilingual French edition (FR)...',
+      'Preparing bilingual French edition (FR) in parallel...',
       94,
       logs,
     );
@@ -456,19 +503,27 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       (msg) => emitProgress(run.id, 'writing', msg, 96, logs),
     );
 
-    emitProgress(
-      run.id,
-      'writing',
-      'Recording studio audiobook narrations (EN + FR)...',
-      96,
-      logs,
-    );
-    const narratedRebuild = await generateEditionAudiobooks(
-      bilingualRebuild.edition,
-      bilingualRebuild.publishedStories,
-      secrets,
-      (msg) => emitProgress(run.id, 'writing', msg, 97, logs),
-    );
+    let narratedRebuild = {
+      edition: bilingualRebuild.edition,
+      publishedStories: bilingualRebuild.publishedStories,
+    };
+    if (skipAudio) {
+      emitProgress(run.id, 'writing', 'FAST mode active — skipping TTS audio.', 97, logs);
+    } else {
+      emitProgress(
+        run.id,
+        'writing',
+        'Recording studio audiobook narrations (EN + FR)...',
+        96,
+        logs,
+      );
+      narratedRebuild = await generateEditionAudiobooks(
+        bilingualRebuild.edition,
+        bilingualRebuild.publishedStories,
+        secrets,
+        (msg) => emitProgress(run.id, 'writing', msg, 97, logs),
+      );
+    }
 
     saveEditionAndStories(
       narratedRebuild.edition,

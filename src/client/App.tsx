@@ -50,6 +50,7 @@ import {
   loadReaderPrefs,
 } from './theme';
 import { ActiveView, Masthead } from './components/Masthead';
+import { MarketPulseBar } from './components/MarketPulseBar';
 import { BreakingBanner } from './components/BreakingBanner';
 import { DailyBriefing } from './components/DailyBriefing';
 import { PriorityChecklist } from './components/PriorityChecklist';
@@ -111,6 +112,7 @@ export default function App() {
   );
   const [tierFilter, setTierFilter] = useState<'all' | PriorityTier>('all');
   const [rankedCategoryFilter, setRankedCategoryFilter] = useState<string>('all');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'national' | 'international'>('all');
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -261,10 +263,27 @@ export default function App() {
     [currentEdition, lang],
   );
 
-  const stories = useMemo(
+  const allStories = useMemo(
     () => (currentEdition?.stories || []).map(hydrateFlags),
     [currentEdition, hydrateFlags],
   );
+
+  const nationalCount = useMemo(
+    () => allStories.filter((s) => s.scope === 'national').length,
+    [allStories],
+  );
+
+  const internationalCount = useMemo(
+    () => allStories.filter((s) => s.scope !== 'national').length,
+    [allStories],
+  );
+
+  const stories = useMemo(() => {
+    if (scopeFilter === 'all') return allStories;
+    return allStories.filter((s) =>
+      scopeFilter === 'national' ? s.scope === 'national' : s.scope !== 'national',
+    );
+  }, [allStories, scopeFilter]);
 
   const rejectedStories = useMemo(
     () => (currentEdition?.rejectedStories || []).map(hydrateFlags),
@@ -498,6 +517,10 @@ export default function App() {
         currentEdition={localizedEdition}
         categories={categories}
         storyCountsByCategory={storyCountsByCategory}
+        scopeFilter={scopeFilter}
+        onChangeScopeFilter={setScopeFilter}
+        nationalCount={nationalCount}
+        internationalCount={internationalCount}
         importantCount={importantStories.length}
         blockedCount={rejectedStories.length}
         audiobookCount={audiobookCount}
@@ -518,6 +541,8 @@ export default function App() {
         onRunNow={handleRunNow}
         onOpenNewsroom={() => setNewsroomOpen(true)}
       />
+
+      <MarketPulseBar lang={lang} indicators={localizedEdition?.marketPulse} />
 
       <main className="container">
         {error && (

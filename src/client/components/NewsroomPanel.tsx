@@ -546,13 +546,17 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                       setDraft({ ...draft, scraperMode: e.target.value as ScraperMode })
                     }
                   >
+                    <option value="primary">
+                      $0 Always-On Primary + News + Markets (Recommended — 24 France/EU &amp; Global
+                      official/news/HN feeds, zero Apify lockouts)
+                    </option>
                     <option value="playwright">
                       Playwright Browser Session — FREE ($0/mo), scrapes your real Home For You &amp;
                       Following feed
                     </option>
                     <option value="apify">
-                      Apify Cloud (scrape.badger/twitter-tweets-scraper) — No X login needed, works
-                      on Free Tier ($0.15/1K posts)
+                      Apify Cloud + Primary Feeds (Requires Paid Apify Plan for X actors; auto-falls
+                      back to $0 primary feeds on free cap)
                     </option>
                     <option value="both">
                       Hybrid (Both) — Your Playwright Home feed + Apify AI/trending wire
@@ -869,6 +873,7 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                       {(
                         [
+                          ['franceNational', '🇫🇷 France & EU National Desk (FR)'],
                           ['policyLaws', 'Laws, Decrees & Shadow-Dump Policy'],
                           ['economics', 'Economics, Macro & Market Shocks'],
                           ['geopolitics', 'Geopolitics & Country Events'],
@@ -887,6 +892,7 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                               setDraft({
                                 ...draft,
                                 beatPresets: {
+                                  franceNational: draft.beatPresets?.franceNational ?? true,
                                   policyLaws: draft.beatPresets?.policyLaws ?? true,
                                   economics: draft.beatPresets?.economics ?? true,
                                   geopolitics: draft.beatPresets?.geopolitics ?? true,
@@ -909,6 +915,48 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                         gap: 6,
                         fontSize: 12.5,
                         marginTop: 10,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.enablePrimaryFeeds ?? true}
+                        onChange={(e) =>
+                          setDraft({ ...draft, enablePrimaryFeeds: e.target.checked })
+                        }
+                      />
+                      $0 Official Primary Feeds — Vie-Publique, Sénat, INSEE, CNIL, EUR-Lex, ECB,
+                      Federal Register, Fed, Le Monde, France 24, CNBC &amp; BBC
+                    </label>
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 12.5,
+                        marginTop: 6,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.enableMarketData ?? true}
+                        onChange={(e) =>
+                          setDraft({ ...draft, enableMarketData: e.target.checked })
+                        }
+                      />
+                      $0 Live Market Pulse &amp; Verified Charts (CAC 40, US 10Y, Brent, Nasdaq,
+                      S&amp;P 500, EUR/USD, Gold, BTC, VIX)
+                    </label>
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 12.5,
+                        marginTop: 6,
                         fontWeight: 600,
                       }}
                     >

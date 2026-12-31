@@ -5,14 +5,18 @@ import {
   ArrowUpRight,
   Compass,
   Eye,
+  Flag,
   GitCommitHorizontal,
   HelpCircle,
+  History,
   Radar,
+  Scale,
   TrendingUp,
 } from 'lucide-react';
 import { MarketImpactItem, StoryDeepAnalysis } from '../../shared/types';
 import { Language, UI_COPY } from '../i18n';
 import { Reveal } from './Reveal';
+import { StoryChart } from './StoryChart';
 
 interface DeepAnalysisCardProps {
   lang: Language;
@@ -60,6 +64,94 @@ export const DeepAnalysisCard: React.FC<DeepAnalysisCardProps> = ({ lang, analys
           {t.deepDiveKicker}
         </span>
       </div>
+
+      {/* FRANCE / EU LOCAL IMPACT BRIDGE */}
+      {analysis.localImpact && (
+        <div className="local-impact-box">
+          <div className="local-impact-kicker">
+            <Flag size={13} />
+            {lang === 'fr'
+              ? 'IMPACT CONCRET EN FRANCE / EUROPE'
+              : 'CONCRETE IMPACT IN FRANCE / EU'}
+          </div>
+          <p style={{ margin: 0 }}>{analysis.localImpact}</p>
+        </div>
+      )}
+
+      {/* REAL VERIFIED MARKET CHART & INTERPRETATION */}
+      {analysis.chart && <StoryChart lang={lang} chart={analysis.chart} />}
+
+      {/* BEFORE VS AFTER LAW / POLICY DIFF TABLE */}
+      {analysis.policyDiff && analysis.policyDiff.length > 0 && (
+        <div className="deep-subsection">
+          <h4 className="deep-panel-title">
+            <Scale size={14} />{' '}
+            {lang === 'fr' ? 'CE QUI CHANGE — AVANT / APRÈS' : 'WHAT ACTUALLY CHANGES — BEFORE VS. AFTER'}
+          </h4>
+          <div className="policy-diff-table-wrap">
+            <table className="policy-diff-table">
+              <thead>
+                <tr>
+                  <th>{lang === 'fr' ? 'Mesure' : 'Rule / Area'}</th>
+                  <th>{lang === 'fr' ? 'Avant' : 'Before'}</th>
+                  <th>{lang === 'fr' ? 'Après' : 'After'}</th>
+                  <th>{lang === 'fr' ? 'Date / Concernés' : 'Effective / Who'}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {analysis.policyDiff.map((row, idx) => (
+                  <tr key={idx}>
+                    <td>
+                      <strong>{row.dimension}</strong>
+                    </td>
+                    <td className="policy-diff-before">{row.before}</td>
+                    <td className="policy-diff-after">{row.after}</td>
+                    <td>
+                      {row.effectiveDate && (
+                        <div className="policy-diff-date">{row.effectiveDate}</div>
+                      )}
+                      {row.whoIsAffected && (
+                        <div className="policy-diff-who">{row.whoIsAffected}</div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* HISTORICAL TIMELINE & PARALLEL ("HOW WE GOT HERE") */}
+      {((analysis.historicalTimeline && analysis.historicalTimeline.length > 0) ||
+        analysis.historicalParallel) && (
+        <div className="deep-subsection">
+          <h4 className="deep-panel-title">
+            <History size={14} />{' '}
+            {lang === 'fr' ? 'CONTEXTE HISTORIQUE — COMMENT ON EN EST ARRIVÉ LÀ' : 'HISTORICAL CONTEXT — HOW WE GOT HERE'}
+          </h4>
+          <div className="history-card">
+            {analysis.historicalTimeline && analysis.historicalTimeline.length > 0 && (
+              <div className="history-timeline">
+                {analysis.historicalTimeline.map((m, idx) => (
+                  <div key={idx} className="history-milestone">
+                    <span className="history-date">{m.date}</span>
+                    <span className="history-event">{m.event}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {analysis.historicalParallel && (
+              <div className="history-parallel">
+                <strong>
+                  {lang === 'fr' ? 'Précédent historique : ' : 'Historical Parallel: '}
+                </strong>
+                {analysis.historicalParallel}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ROOT CAUSES & CONSEQUENCES SPLIT GRID */}
       <div className="causes-consequences-grid">

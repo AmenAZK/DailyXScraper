@@ -88,7 +88,30 @@ export function localizeStory(story: Story, lang: Language): Story {
     priorityReason: fr.priorityReason || story.priorityReason,
     verificationSummary: fr.verificationSummary || story.verificationSummary,
     explainer: fr.explainer || story.explainer,
-    deepAnalysis: fr.deepAnalysis || story.deepAnalysis,
+    deepAnalysis: fr.deepAnalysis
+      ? {
+          ...story.deepAnalysis,
+          ...fr.deepAnalysis,
+          chart: fr.deepAnalysis.chart?.points?.length
+            ? fr.deepAnalysis.chart
+            : story.deepAnalysis?.chart
+              ? {
+                  ...story.deepAnalysis.chart,
+                  ...(fr.deepAnalysis.chart
+                    ? {
+                        title: fr.deepAnalysis.chart.title || story.deepAnalysis.chart.title,
+                        interpretation:
+                          fr.deepAnalysis.chart.interpretation ||
+                          story.deepAnalysis.chart.interpretation,
+                        keyLevelNote:
+                          fr.deepAnalysis.chart.keyLevelNote ||
+                          story.deepAnalysis.chart.keyLevelNote,
+                      }
+                    : {}),
+                }
+              : undefined,
+        }
+      : story.deepAnalysis,
   };
 }
 

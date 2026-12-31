@@ -41,6 +41,10 @@ interface MastheadProps {
   currentEdition: Edition | null;
   categories: CategoryDefinition[];
   storyCountsByCategory: Record<string, number>;
+  scopeFilter: 'all' | 'national' | 'international';
+  onChangeScopeFilter: (scope: 'all' | 'national' | 'international') => void;
+  nationalCount: number;
+  internationalCount: number;
   importantCount: number;
   blockedCount: number;
   audiobookCount: number;
@@ -71,6 +75,10 @@ export const Masthead: React.FC<MastheadProps> = ({
   currentEdition,
   categories,
   storyCountsByCategory,
+  scopeFilter,
+  onChangeScopeFilter,
+  nationalCount,
+  internationalCount,
   importantCount,
   blockedCount,
   audiobookCount,
@@ -280,6 +288,35 @@ export const Masthead: React.FC<MastheadProps> = ({
           >
             {t.frontPage}
           </button>
+
+          {/* NATIONAL (FRANCE) VS INTERNATIONAL SCOPE SWITCHER */}
+          <div className="scope-toggle-group" role="group" aria-label="Scope filter">
+            <button
+              type="button"
+              className={`scope-pill ${scopeFilter === 'all' ? 'active' : ''}`}
+              onClick={() => onChangeScopeFilter('all')}
+            >
+              {lang === 'fr' ? 'Tout' : 'All'}
+            </button>
+            <button
+              type="button"
+              className={`scope-pill ${scopeFilter === 'national' ? 'active' : ''}`}
+              onClick={() => onChangeScopeFilter('national')}
+            >
+              🇫🇷 France
+              {nationalCount > 0 && <span className="nav-count">{nationalCount}</span>}
+            </button>
+            <button
+              type="button"
+              className={`scope-pill ${scopeFilter === 'international' ? 'active' : ''}`}
+              onClick={() => onChangeScopeFilter('international')}
+            >
+              🌍 {lang === 'fr' ? 'Monde' : 'Intl'}
+              {internationalCount > 0 && <span className="nav-count">{internationalCount}</span>}
+            </button>
+          </div>
+
+          <span className="nav-divider" />
 
           <button
             className={`nav-pill ${activeView.kind === 'ranked' ? 'active' : ''}`}

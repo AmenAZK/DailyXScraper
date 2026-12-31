@@ -1,4 +1,4 @@
-export type ScraperMode = 'playwright' | 'apify' | 'both';
+export type ScraperMode = 'primary' | 'playwright' | 'apify' | 'both';
 
 export type AIProviderMode =
   | 'auto'
@@ -19,6 +19,8 @@ export type VerificationStatus =
   | 'recycled'
   | 'fake_or_unverified';
 
+export type StoryScope = 'national' | 'international';
+
 export interface VerificationSource {
   title: string;
   outlet: string;
@@ -29,6 +31,7 @@ export interface VerificationSource {
 }
 
 export interface BeatPresets {
+  franceNational: boolean;
   policyLaws: boolean;
   economics: boolean;
   geopolitics: boolean;
@@ -99,7 +102,7 @@ export interface RawTweet {
   quotedText?: string;
   isReply: boolean;
   isRepost: boolean;
-  source: 'playwright' | 'apify' | 'demo';
+  source: 'playwright' | 'apify' | 'primary_feed' | 'demo';
   sourceChannel: string;
   preScore: number;
   usedInStoryId?: string | null;
@@ -134,6 +137,61 @@ export interface AnalystQuestion {
   analysis: string;
 }
 
+export interface MarketSeriesPoint {
+  date: string;
+  value: number;
+}
+
+export interface MarketIndicator {
+  symbol: string;
+  label: string;
+  unit: string;
+  category: 'rates' | 'equity' | 'commodity' | 'fx' | 'crypto' | 'volatility';
+  tvSymbol: string;
+  price: number;
+  change1dPct: number;
+  change5dPct: number;
+  change1mPct: number;
+  high3m: number;
+  low3m: number;
+  updatedAt: string;
+  points: MarketSeriesPoint[];
+}
+
+export interface StoryChart {
+  symbol: string;
+  title: string;
+  unit: string;
+  tvSymbol?: string;
+  interpretation: string;
+  keyLevelNote?: string;
+  latestValue: number;
+  change1dPct?: number;
+  change1mPct?: number;
+  points: MarketSeriesPoint[];
+}
+
+export interface TimelineMilestone {
+  date: string;
+  event: string;
+}
+
+export interface PolicyDiffRow {
+  dimension: string;
+  before: string;
+  after: string;
+  effectiveDate?: string;
+  whoIsAffected?: string;
+}
+
+export interface ActionStep {
+  horizon: 'immediate' | 'this_week' | 'this_month' | 'watch';
+  type: 'market' | 'legal_tax' | 'strategy' | 'monitor';
+  action: string;
+  trigger?: string;
+  tickers?: string[];
+}
+
 export interface StoryDeepAnalysis {
   rootCauses: string[];
   shortTermConsequences: string;
@@ -141,6 +199,12 @@ export interface StoryDeepAnalysis {
   marketImpacts: MarketImpactItem[];
   keyQuestions: AnalystQuestion[];
   whatToWatch: string[];
+  historicalTimeline?: TimelineMilestone[];
+  historicalParallel?: string;
+  policyDiff?: PolicyDiffRow[];
+  localImpact?: string;
+  chart?: StoryChart;
+  actionPlaybook?: ActionStep[];
 }
 
 export interface StoryTranslation {
@@ -181,6 +245,7 @@ export interface Story {
   explainer?: StoryExplainer;
   deepAnalysis?: StoryDeepAnalysis;
   category: string;
+  scope?: StoryScope;
   isImportant: boolean;
   importanceScore: number;
   readingRank: number;
@@ -221,6 +286,7 @@ export interface Edition {
   importantCount: number;
   tweetCount: number;
   aiProviderUsed: string;
+  marketPulse?: MarketIndicator[];
   translations?: { fr?: EditionTranslation };
   audioUrlEn?: string;
   audioUrlFr?: string;
@@ -266,6 +332,9 @@ export interface BotSettings {
   apifyUrls: string[];
   apifySearchTerms: string[];
   beatPresets: BeatPresets;
+  homeCountry: string;
+  enablePrimaryFeeds: boolean;
+  enableMarketData: boolean;
   filterDistractionNoise: boolean;
   enableFactCheckGate: boolean;
   strictFactCheck: boolean;

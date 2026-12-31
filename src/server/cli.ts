@@ -10,6 +10,7 @@ import {
   loadSecrets,
   loadSettings,
   markInterruptedRunsFailed,
+  mergeMissingEditionsFromDb,
   saveEditionAndStories,
   saveSettings,
   verifyDatabaseIntegrity,
@@ -49,6 +50,16 @@ async function main(): Promise<void> {
   if (command === 'db-persist') {
     const result = await persistDurableDb();
     console.log('\nDB persist result:', JSON.stringify(result, null, 2));
+    return;
+  }
+
+  if (command === 'db-merge') {
+    const sourcePath = process.argv[3];
+    if (!sourcePath) {
+      throw new Error('Provide source SQLite path: cli db-merge <path/to/older-daily-signal.db>');
+    }
+    const result = mergeMissingEditionsFromDb(sourcePath);
+    console.log('\nDB merge result:', JSON.stringify(result, null, 2));
     return;
   }
 
@@ -96,14 +107,16 @@ async function main(): Promise<void> {
 
   if (command === 'run' || command === 'scrape') {
     markInterruptedRunsFailed();
-    const result = await runFullPipeline('cli');
+    const fastMode = process.argv.includes('--fast') || process.env.SKIP_AUDIO === 'true';
+    const result = await runFullPipeline('cli', { fastMode });
     console.log('\nPipeline complete:', JSON.stringify(result, null, 2));
     return;
   }
 
   if (command === 'rebuild') {
     markInterruptedRunsFailed();
-    const result = await rebuildEditionFromStoredTweets();
+    const fastMode = process.argv.includes('--fast') || process.env.SKIP_AUDIO === 'true';
+    const result = await rebuildEditionFromStoredTweets({ fastMode });
     console.log('\nEditorial rebuild complete ($0 Apify):', JSON.stringify(result, null, 2));
     return;
   }

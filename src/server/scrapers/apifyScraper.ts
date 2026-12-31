@@ -68,8 +68,10 @@ export function normalizeApifyItem(
   item: Record<string, unknown>,
   fallbackChannel = 'apify',
 ): RawTweet | null {
-  // Ignore soft error/notice rows emitted by some actors when a query fails
-  if (item.error && !item.id && !item.tweet_id) return null;
+  // Ignore soft error/notice/paywall rows emitted by actors (e.g. paid_plan_required)
+  if ((item.error || item.status === 'paid_plan_required') && !item.id && !item.tweet_id) {
+    return null;
+  }
 
   const tweetObj = (
     item.tweet && typeof item.tweet === 'object' ? item.tweet : {}
@@ -344,9 +346,27 @@ async function fetchApifyRunLogDiagnostic(
 
 export function isFreePlanLimitDiagnostic(diagnostic: string | null | undefined): boolean {
   if (!diagnostic) return false;
-  return /(free trial complete|subscribe to any plan|free apify plan|users with the free plan|allowance is used up|maximum of \d+ items|free users max posts)/i.test(
+  return /(paid_plan_required|needs a paid apify plan|free trial complete|subscribe to any plan|free apify plan|users with the free plan|allowance is used up|maximum of \d+ items|free users max posts)/i.test(
     diagnostic,
   );
+}
+
+function extractPaywallNoticeFromItems(items: Record<string, unknown>[]): string | null {
+  for (const row of items) {
+    if (row.status === 'paid_plan_required') {
+      return String(
+        row.message ||
+          'paid_plan_required: This Apify actor requires a paid Apify plan.',
+      );
+    }
+    if (typeof row.message === 'string' && isFreePlanLimitDiagnostic(row.message)) {
+      return row.message;
+    }
+    if (typeof row.error === 'string' && isFreePlanLimitDiagnostic(row.error)) {
+      return row.error;
+    }
+  }
+  return null;
 }
 
 interface ActorRunResult {
@@ -466,8 +486,8 @@ async function runApifyActorAndFetchItems(
   }
 
   const items = (await itemsRes.json()) as Record<string, unknown>[];
-  let diagnostic: string | null = null;
-  if (items.length === 0) {
+  let diagnostic: string | null = extractPaywallNoticeFromItems(items);
+  if (!diagnostic && items.length === 0) {
     diagnostic = await fetchApifyRunLogDiagnostic(runId, apifyToken);
   }
 
@@ -625,12 +645,23 @@ function buildScrapeBadgerQueryPlan(
 
   if (!settings.apifyPersonalOnly) {
     const beats = settings.beatPresets || {
+      franceNational: true,
       policyLaws: true,
       economics: true,
       geopolitics: true,
       ai: true,
       internetCulture: false,
     };
+
+    // Priority 0: National (France & EU) Shadow-Law, Decree & Economic Radar (lang:fr)
+    if (
+      beats.franceNational !== false &&
+      (settings.homeCountry || 'FR').toUpperCase() === 'FR'
+    ) {
+      for (const term of CURATED_BEAT_FEEDS.franceNational.searchTerms) {
+        pushQuery('France National Laws & Macro (FR)', 'national:fr:x-radar', term, 20);
+      }
+    }
 
     // Priority 1: Quiet laws, decrees, macro/market shocks & geopolitical events
     if (beats.policyLaws !== false) {
@@ -639,27 +670,30 @@ function buildScrapeBadgerQueryPlan(
           `Laws & Policy Shadow-Dump #${i + 1}`,
           'radar:policy-laws',
           CURATED_BEAT_FEEDS.policyLaws.searchTerms[i],
-          24,
+          22,
         );
       }
     }
     if (beats.economics !== false) {
       for (const term of CURATED_BEAT_FEEDS.economics.searchTerms) {
-        pushQuery('Macro, Yields & Market Shocks', 'radar:economics-markets', term, 26);
+        pushQuery('Macro, Yields & Market Shocks', 'radar:economics-markets', term, 24);
       }
     }
     if (beats.geopolitics !== false) {
       for (const term of CURATED_BEAT_FEEDS.geopolitics.searchTerms) {
-        pushQuery('Geopolitics & Country Events', 'radar:geopolitics', term, 22);
+        pushQuery('Geopolitics & Country Events', 'radar:geopolitics', term, 20);
       }
     }
 
     // Priority 2: High-signal curated wire & macro/policy/geopolitics handles
     const curatedHandles: string[] = [];
+    if (beats.franceNational !== false && (settings.homeCountry || 'FR').toUpperCase() === 'FR') {
+      curatedHandles.push(...CURATED_BEAT_FEEDS.franceNational.handles.slice(0, 5));
+    }
     if (beats.policyLaws !== false) curatedHandles.push(...CURATED_BEAT_FEEDS.policyLaws.handles);
     if (beats.economics !== false) curatedHandles.push(...CURATED_BEAT_FEEDS.economics.handles);
     if (beats.geopolitics !== false) curatedHandles.push(...CURATED_BEAT_FEEDS.geopolitics.handles);
-    if (beats.ai !== false) curatedHandles.push(...CURATED_BEAT_FEEDS.ai.handles.slice(0, 6));
+    if (beats.ai !== false) curatedHandles.push(...CURATED_BEAT_FEEDS.ai.handles.slice(0, 5));
 
     const wireBatches = batchHandlesIntoFromQueries(curatedHandles, 290);
     for (let i = 0; i < Math.min(2, wireBatches.length); i++) {
@@ -782,9 +816,13 @@ async function scrapeViaScrapeBadger(
   const deduped = new Map<string, RawTweet>();
   let totalCostUsd = 0;
   let failedQueries = 0;
+  let paywallBlockedMsg: string | null = null;
   const diagnostics: string[] = [];
 
-  await runWithConcurrency(plan, 3, async (task) => {
+  // Probe the FIRST query before fanning out in parallel so if the Apify Free Plan is blocked
+  // ("paid_plan_required"), we fail fast after 1 probe instead of burning 10 wasted actor runs!
+  const runOneQuery = async (task: PlannedQuery): Promise<void> => {
+    if (paywallBlockedMsg) return;
     try {
       const res = await runApifyActorAndFetchItems(
         SCRAPE_BADGER_TWEETS_ACTOR,
@@ -800,6 +838,12 @@ async function scrapeViaScrapeBadger(
         true,
       );
       totalCostUsd += res.estimatedCostUsd;
+      if (res.diagnostic && isFreePlanLimitDiagnostic(res.diagnostic)) {
+        paywallBlockedMsg = res.diagnostic;
+        diagnostics.push(`${task.label}: ${res.diagnostic}`);
+        log(`  [${task.label}] Apify Free Plan blocked by actor: ${res.diagnostic}`);
+        return;
+      }
       let added = 0;
       for (const row of res.items) {
         const tweet = normalizeApifyItem(row, task.channel);
@@ -808,20 +852,30 @@ async function scrapeViaScrapeBadger(
           added += 1;
         }
       }
-      if (res.items.length === 0 && res.diagnostic) {
+      if (added === 0 && res.diagnostic) {
         diagnostics.push(`${task.label}: ${res.diagnostic}`);
       }
-      log(`  [${task.label}] +${added} posts (${res.items.length} fetched, ~$${res.estimatedCostUsd.toFixed(4)})`);
+      log(
+        `  [${task.label}] +${added} posts (${res.items.length} fetched, ~$${res.estimatedCostUsd.toFixed(4)})`,
+      );
     } catch (err) {
       failedQueries += 1;
       const msg = err instanceof Error ? err.message : String(err);
+      if (isFreePlanLimitDiagnostic(msg)) paywallBlockedMsg = msg;
       diagnostics.push(`${task.label}: ${msg}`);
       log(`  [${task.label}] query error: ${msg}`);
     }
-  });
+  };
+
+  if (plan.length > 0) {
+    await runOneQuery(plan[0]);
+    if (!paywallBlockedMsg && plan.length > 1) {
+      await runWithConcurrency(plan.slice(1), 4, runOneQuery);
+    }
+  }
 
   // Scrape any configured public X List URLs via scrape.badger/twitter-lists-scraper
-  if (listIds.length > 0) {
+  if (!paywallBlockedMsg && listIds.length > 0) {
     const perListLimit = Math.max(10, Math.ceil(listBudget / listIds.length));
     for (const listId of listIds) {
       try {

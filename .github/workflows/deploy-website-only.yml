@@ -52,6 +52,24 @@ jobs:
       - name: Build updated journalism website & server
         run: npm run build
 
+      - name: Probe legacy actions/cache archive (recovers Dec 29-30 editions if present)
+        uses: actions/cache/restore@v4
+        continue-on-error: true
+        with:
+          path: data/
+          key: daily-signal-db-legacy-probe
+          restore-keys: |
+            daily-signal-db-
+
+      - name: Stash recovered legacy DB before durable restore
+        run: |
+          if [ -f data/daily-signal.db ]; then
+            mkdir -p /tmp/legacy-data
+            cp -a data/. /tmp/legacy-data/
+            rm -rf data
+            echo "Stashed legacy actions/cache DB in /tmp/legacy-data/ for safe non-destructive merge."
+          fi
+
       - name: Restore durable SQLite archive (fail-closed — never deploys empty site)
         id: restore_db
         env:
@@ -65,6 +83,12 @@ jobs:
           DB_RELEASE_TAG: ${{ vars.DB_RELEASE_TAG || 'db-snapshot' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node dist-server/server/cli.js db-restore
+
+      - name: Merge any missing past editions from legacy cache into durable DB
+        run: |
+          if [ -f /tmp/legacy-data/daily-signal.db ]; then
+            node dist-server/server/cli.js db-merge /tmp/legacy-data/daily-signal.db || echo "Legacy merge skipped (non-fatal)."
+          fi
 
       - name: Smart Export (reuses cached articles or runs $0-Apify AI upgrade if needed)
         id: smart_export

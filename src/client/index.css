@@ -2991,3 +2991,525 @@ textarea {
     padding: 16px 16px;
   }
 }
+
+
+/* ============================================================
+   LIVE MARKET PULSE BAR, CHARTS, ACTION PLAYBOOK & LEARNING UI
+   ============================================================ */
+
+.market-pulse-bar {
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--rule-subtle);
+  padding: 7px 0;
+  overflow: hidden;
+}
+
+.market-pulse-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.market-pulse-kicker {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--accent-ai);
+  flex-shrink: 0;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: rgba(29, 78, 216, 0.1);
+}
+
+.market-pulse-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 1px;
+}
+
+.market-pulse-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.market-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--rule-subtle);
+  text-decoration: none;
+  color: var(--ink-primary);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.market-chip:hover {
+  border-color: var(--accent-ai);
+  transform: translateY(-1px);
+}
+
+.market-chip-name {
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.market-chip-price {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.market-chip-delta {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.market-chip-delta.is-up {
+  color: var(--accent-success);
+}
+
+.market-chip-delta.is-down {
+  color: var(--accent-breaking);
+}
+
+.market-chip-ext {
+  opacity: 0.45;
+}
+
+/* Scope switcher pills (All | France | International) */
+.scope-toggle-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--rule-subtle);
+  flex-shrink: 0;
+}
+
+.scope-pill {
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.scope-pill.active {
+  background: var(--bg-surface);
+  color: var(--ink-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.badge-scope-national {
+  background: rgba(29, 78, 216, 0.12);
+  color: var(--accent-ai);
+  border: 1px solid rgba(29, 78, 216, 0.28);
+}
+
+.badge-scope-intl {
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  border: 1px solid var(--rule-subtle);
+}
+
+.badge-micro-feature {
+  background: rgba(15, 118, 110, 0.11);
+  color: #0f766e;
+  border: 1px solid rgba(15, 118, 110, 0.25);
+}
+
+.badge-micro-action {
+  background: rgba(180, 83, 9, 0.12);
+  color: var(--accent-amber);
+  border: 1px solid rgba(180, 83, 9, 0.28);
+}
+
+/* ACT FAST — DECISION PLAYBOOK */
+.action-playbook-card {
+  margin: 18px 0 22px;
+  padding: 16px 18px;
+  border-radius: 10px;
+  border: 1.5px solid var(--accent-amber);
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.07), rgba(29, 78, 216, 0.04));
+}
+
+.action-playbook-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.action-playbook-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--accent-amber);
+}
+
+.action-playbook-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.action-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--rule-subtle);
+  transition: opacity 0.18s ease;
+}
+
+.action-step-row.is-done {
+  opacity: 0.62;
+}
+
+.action-step-row.is-done .action-step-text {
+  text-decoration: line-through;
+}
+
+.action-step-check {
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  padding: 2px 0 0;
+  flex-shrink: 0;
+}
+
+.action-step-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.action-step-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.action-ticker-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.action-ticker-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-ai);
+  background: rgba(29, 78, 216, 0.1);
+  text-decoration: none;
+}
+
+.action-ticker-link:hover {
+  background: rgba(29, 78, 216, 0.18);
+}
+
+.action-step-text {
+  font-size: 13.8px;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.action-step-trigger {
+  margin-top: 5px;
+  font-size: 12.2px;
+  color: var(--ink-secondary);
+  padding-top: 5px;
+  border-top: 1px dashed var(--rule-subtle);
+}
+
+/* VERIFIED MARKET CHART */
+.story-chart-card {
+  margin: 14px 0 20px;
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--rule-subtle);
+}
+
+.story-chart-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.story-chart-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--accent-ai);
+  margin-bottom: 3px;
+}
+
+.story-chart-title {
+  margin: 0;
+  font-size: 15px;
+  font-family: var(--font-serif);
+}
+
+.story-chart-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.story-chart-latest {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+.story-chart-date {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.story-chart-svg-wrap {
+  width: 100%;
+  margin: 6px 0 10px;
+}
+
+.story-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.chart-axis-label {
+  fill: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.story-chart-interpretation {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+}
+
+.story-chart-keylevel {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ink-primary);
+}
+
+/* FRANCE / EU LOCAL IMPACT CALLOUT */
+.local-impact-box {
+  margin: 0 0 18px;
+  padding: 13px 15px;
+  border-radius: 8px;
+  border-left: 3.5px solid var(--accent-ai);
+  background: rgba(29, 78, 216, 0.07);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.local-impact-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--accent-ai);
+  margin-bottom: 5px;
+}
+
+/* BEFORE VS AFTER POLICY DIFF TABLE */
+.policy-diff-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--rule-subtle);
+  border-radius: 8px;
+}
+
+.policy-diff-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.8px;
+  background: var(--bg-surface);
+}
+
+.policy-diff-table th {
+  text-align: left;
+  padding: 9px 11px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--ink-muted);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--rule-subtle);
+}
+
+.policy-diff-table td {
+  padding: 9px 11px;
+  border-bottom: 1px solid var(--rule-subtle);
+  vertical-align: top;
+  line-height: 1.45;
+}
+
+.policy-diff-table tr:last-child td {
+  border-bottom: none;
+}
+
+.policy-diff-before {
+  color: var(--ink-muted);
+}
+
+.policy-diff-after {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.policy-diff-date {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-amber);
+  margin-bottom: 3px;
+}
+
+.policy-diff-who {
+  font-size: 12px;
+  color: var(--ink-secondary);
+}
+
+/* HISTORICAL TIMELINE & PARALLEL */
+.history-card {
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--bg-surface);
+  border: 1px solid var(--rule-subtle);
+}
+
+.history-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--rule-strong);
+}
+
+.history-milestone {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.history-date {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--accent-ai);
+  flex-shrink: 0;
+  min-width: 72px;
+}
+
+.history-event {
+  color: var(--ink-primary);
+}
+
+.history-parallel {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-subtle);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+/* INLINE CLICKABLE GLOSSARY TERMS */
+.inline-term-wrap {
+  position: relative;
+  display: inline;
+}
+
+.inline-term-btn {
+  display: inline;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 1.5px dotted var(--accent-ai);
+  background: rgba(29, 78, 216, 0.06);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 3px;
+  transition: background 0.15s ease;
+}
+
+.inline-term-btn:hover,
+.inline-term-btn.is-open {
+  background: rgba(29, 78, 216, 0.16);
+}
+
+.inline-term-popover {
+  display: block;
+  margin: 6px 0 8px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--accent-ai);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink-primary);
+}

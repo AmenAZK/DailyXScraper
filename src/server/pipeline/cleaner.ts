@@ -53,6 +53,29 @@ const POLICY_LAW_KEYWORDS = [
   'budget bill',
   'spending bill',
   'defense bill',
+  'journal officiel',
+  'décret',
+  'decret',
+  'entre en vigueur',
+  'entrée en vigueur',
+  'loi de finances',
+  'plf',
+  'plfss',
+  '49.3',
+  'assemblée nationale',
+  'sénat',
+  'conseil constitutionnel',
+  'impôt',
+  'impots',
+  'fiscalité',
+  'taxe',
+  'smic',
+  'retraite',
+  'cnil',
+  'amf',
+  'bercy',
+  'directive européenne',
+  'règlement européen',
 ];
 
 const MARKET_MACRO_KEYWORDS = [
@@ -118,6 +141,18 @@ const MARKET_MACRO_KEYWORDS = [
   'basis points',
   '10y',
   '10-year',
+  'cac 40',
+  'cac40',
+  'oat',
+  'bce',
+  'insee',
+  'pouvoir d\'achat',
+  'dette publique',
+  'déficit',
+  'taux directeur',
+  'taux d\'intérêt',
+  'banque centrale',
+  'bourse de paris',
 ];
 
 const GEOPOLITICS_KEYWORDS = [
@@ -232,11 +267,12 @@ const DISTRACTION_AND_HOLIDAY_PATTERNS = [
   /\b(my new year gift|new year gift for you|end[- ]of[- ]year gift|holiday giveaway)\b/i,
   /\b(2026 wrapped|my 2026 recap|our 2026 recap|what a year 2026 has been|thank you for an amazing 2026|see you in 2027|goodbye 2026|hello 2027|entering 2027 like)\b/i,
   /\b(merry christmas|happy holidays to all|festive greetings|santa tracker)\b/i,
+  /\b(bonne année|meilleurs v[oœ]ux|bon réveillon|feux? d'?artifice|v[oœ]ux 202[678]|réveillon du nouvel an)\b/i,
   /\b(red carpet|met gala|celebrity stylist|invoiced zendaya|wardrobe malfunction|horoscope|zodiac sign)\b/i,
 ];
 
 const PRIMARY_SOURCE_DOMAINS =
-  /reuters\.com|bloomberg\.com|ft\.com|wsj\.com|economist\.com|apnews\.com|politico\.com|politico\.eu|axios\.com|cnbc\.com|barrons\.com|congress\.gov|federalregister\.gov|whitehouse\.gov|europa\.eu|ecb\.europa\.eu|federalreserve\.gov|sec\.gov|treasury\.gov|imf\.org|bis\.org|arxiv\.org|github\.com|huggingface\.co|openai\.com|anthropic\.com|deepmind\.google|ai\.meta\.com|blog\.google|nvidia\.com|x\.ai|mistral\.ai|deepseek\.com|techcrunch\.com|theinformation\.com/i;
+  /vie-publique\.fr|legifrance\.gouv\.fr|senat\.fr|assemblee-nationale\.fr|insee\.fr|cnil\.fr|amf-france\.org|banque-france\.fr|economie\.gouv\.fr|eur-lex\.europa\.eu|lemonde\.fr|lesechos\.fr|france24\.com|reuters\.com|bloomberg\.com|ft\.com|wsj\.com|economist\.com|apnews\.com|politico\.com|politico\.eu|axios\.com|cnbc\.com|barrons\.com|congress\.gov|federalregister\.gov|whitehouse\.gov|europa\.eu|ecb\.europa\.eu|federalreserve\.gov|sec\.gov|treasury\.gov|imf\.org|bis\.org|bbc\.co\.uk|bbc\.com|arxiv\.org|github\.com|huggingface\.co|openai\.com|anthropic\.com|deepmind\.google|ai\.meta\.com|blog\.google|nvidia\.com|x\.ai|mistral\.ai|deepseek\.com|techcrunch\.com|theinformation\.com/i;
 
 export function decodeHtmlEntities(text: string): string {
   return text
@@ -483,10 +519,20 @@ export function cleanAndRankTweets(
 
     // Extra boost for explicit "quietly passed / takes effect Jan 1 / breaking yield/tariff/law" shadow-dump signals
     const shadowDumpBonus =
-      /\b(takes effect|taking effect|effective jan|signed into law|quietly passed|executive order|decree|tariff deadline|yield surges?|rate (?:cut|hike)|martial law|state of emergency)\b/i.test(
+      /\b(takes effect|taking effect|effective jan|signed into law|quietly passed|executive order|decree|tariff deadline|yield surges?|rate (?:cut|hike)|martial law|state of emergency|journal officiel|entre en vigueur|décret|loi de finances|49\.3)\b/i.test(
         combinedLower,
       )
         ? 8
+        : 0;
+
+    // Official primary government/central-bank/wire feed authority boost (RSS items don't have X likes)
+    const primaryFeedBonus =
+      tweet.source === 'primary_feed'
+        ? /vie-publique|senat|insee|cnil|eurlex|ecb|federal-register|fed-press/i.test(
+            tweet.sourceChannel,
+          )
+          ? 10
+          : 5
         : 0;
 
     let substanceScore = 0;
@@ -503,7 +549,14 @@ export function cleanAndRankTweets(
 
     const baseScore = Math.min(
       95,
-      Math.round(engagementScore + recencyScore + topicScore + shadowDumpBonus + substanceScore),
+      Math.round(
+        engagementScore +
+          recencyScore +
+          topicScore +
+          shadowDumpBonus +
+          primaryFeedBonus +
+          substanceScore,
+      ),
     );
 
     const normText = normalizeForDedupe(cleanedText);
@@ -593,14 +646,37 @@ export function cleanAndRankTweets(
     })
     .sort((a, b) => b.preScore - a.preScore);
 
-  // Keep top 75 cleanly ranked posts for the AI Editorial Desk
-  const MAX_FOR_DESK = 75;
+  // Keep top 90 cleanly ranked posts with guaranteed National (France/EU) + International balance
+  const MAX_FOR_DESK = 90;
   if (selected.length > MAX_FOR_DESK) {
-    const overflow = selected.splice(MAX_FOR_DESK).map((t) => ({
-      ...t,
-      filterNote: `Ranked below top ${MAX_FOR_DESK} cut (${t.preScore}/100)`,
-    }));
+    const isNational = (t: RawTweet) => t.sourceChannel.startsWith('national:');
+    const nationalPool = selected.filter(isNational);
+    const intlPool = selected.filter((t) => !isNational(t));
+
+    const keptNational = nationalPool.slice(0, 32);
+    const keptIntl = intlPool.slice(0, MAX_FOR_DESK - keptNational.length);
+    const keptIds = new Set([...keptNational, ...keptIntl].map((t) => t.id));
+
+    // Fill any spare slots if one bucket had fewer items
+    const balanced = [...keptNational, ...keptIntl];
+    for (const item of selected) {
+      if (balanced.length >= MAX_FOR_DESK) break;
+      if (!keptIds.has(item.id)) {
+        balanced.push(item);
+        keptIds.add(item.id);
+      }
+    }
+    balanced.sort((a, b) => b.preScore - a.preScore);
+
+    const overflow = selected
+      .filter((t) => !keptIds.has(t.id))
+      .map((t) => ({
+        ...t,
+        filterNote: `Ranked below top ${MAX_FOR_DESK} cut (${t.preScore}/100)`,
+      }));
     filtered.push(...overflow);
+    selected.length = 0;
+    selected.push(...balanced);
   }
 
   return {

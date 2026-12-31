@@ -16,6 +16,22 @@ export const CURATED_BEAT_FEEDS: Record<
   keyof BeatPresets,
   { label: string; handles: string[]; searchTerms: string[] }
 > = {
+  franceNational: {
+    label: 'France & EU National Desk (FR)',
+    handles: [
+      'afpfr',
+      'LesEchos',
+      'lemondefr',
+      'publicsenat',
+      'viepubliquefr',
+      'INSEE_fr',
+      'banquedefrance',
+      'L_Assemblee',
+    ],
+    searchTerms: [
+      '("Journal officiel" OR "décret" OR "entre en vigueur" OR "49.3" OR "PLF" OR "impôt" OR "taxe" OR "OAT" OR "CAC 40" OR "Sénat" OR "Assemblée nationale" OR "INSEE") min_faves:35 lang:fr',
+    ],
+  },
   policyLaws: {
     label: 'Laws, Decrees & Shadow-Dump Policy',
     handles: [
@@ -134,8 +150,8 @@ function parsePipeList(value: string | undefined, fallback: string[]): string[] 
 }
 
 function parseScraperMode(val: string | undefined): ScraperMode {
-  if (val === 'apify' || val === 'both' || val === 'playwright') return val;
-  return 'apify';
+  if (val === 'primary' || val === 'apify' || val === 'both' || val === 'playwright') return val;
+  return 'primary';
 }
 
 function parseAiProvider(val: string | undefined): AIProviderMode {
@@ -188,12 +204,16 @@ export function getDefaultSettings(): BotSettings {
       ...CURATED_BEAT_FEEDS.ai.searchTerms,
     ]),
     beatPresets: {
+      franceNational: true,
       policyLaws: true,
       economics: true,
       geopolitics: true,
       ai: true,
       internetCulture: false,
     },
+    homeCountry: (process.env.HOME_COUNTRY || 'FR').toUpperCase(),
+    enablePrimaryFeeds: process.env.ENABLE_PRIMARY_FEEDS !== 'false',
+    enableMarketData: process.env.ENABLE_MARKET_DATA !== 'false',
     filterDistractionNoise: process.env.FILTER_DISTRACTION_NOISE !== 'false',
     enableFactCheckGate: process.env.ENABLE_FACT_CHECK_GATE !== 'false',
     strictFactCheck: process.env.STRICT_FACT_CHECK !== 'false',
@@ -252,11 +272,27 @@ export function getCiEnvSettingsOverrides(): Partial<BotSettings> {
   if (process.env.EDITORIAL_FOCUS?.trim()) {
     overrides.editorialFocus = process.env.EDITORIAL_FOCUS.trim();
   }
+  if (process.env.HOME_COUNTRY?.trim()) {
+    overrides.homeCountry = process.env.HOME_COUNTRY.trim().toUpperCase();
+  }
+  if (
+    process.env.ENABLE_PRIMARY_FEEDS === 'true' ||
+    process.env.ENABLE_PRIMARY_FEEDS === 'false'
+  ) {
+    overrides.enablePrimaryFeeds = process.env.ENABLE_PRIMARY_FEEDS === 'true';
+  }
+  if (
+    process.env.ENABLE_MARKET_DATA === 'true' ||
+    process.env.ENABLE_MARKET_DATA === 'false'
+  ) {
+    overrides.enableMarketData = process.env.ENABLE_MARKET_DATA === 'true';
+  }
   if (
     process.env.BEAT_INTERNET_CULTURE === 'true' ||
     process.env.BEAT_INTERNET_CULTURE === 'false'
   ) {
     overrides.beatPresets = {
+      franceNational: true,
       policyLaws: true,
       economics: true,
       geopolitics: true,

@@ -602,6 +602,22 @@ export async function restoreDurableDb(options: {
       `[Storage] Restored verified SQLite DB (${check.sizeBytes} bytes, integrity=ok, ` +
         `editions=${check.editionCount}, stories=${check.storyCount}, tweets=${check.tweetCount}, audioFiles=${audioFilesRestored}).`,
     );
+
+    // Record restored edition count baseline so persistDurableDb refuses to silently shrink history
+    try {
+      fs.writeFileSync(
+        path.join(DATA_DIR, '.restored-baseline.json'),
+        JSON.stringify({
+          editionCount: check.editionCount,
+          restoredAt: new Date().toISOString(),
+          dbAssetName,
+        }),
+        'utf-8',
+      );
+    } catch {
+      // Non-fatal
+    }
+
     writeGithubOutputs({ restored: 'true', needs_bootstrap: 'false' });
 
     return {
@@ -639,6 +655,31 @@ export async function persistDurableDb(): Promise<PersistResult> {
 
   // 1. Atomic single-file snapshot (VACUUM INTO) + physical secret scrubbing + PRAGMA integrity_check
   const snapReport = createVerifiedSnapshot(DB_SNAPSHOT_PATH);
+
+  // Anti-history-loss guard: refuse to silently persist a DB with fewer editions than we restored!
+  const baselinePath = path.join(DATA_DIR, '.restored-baseline.json');
+  if (process.env.ALLOW_SHRINK_DB !== 'true' && fs.existsSync(baselinePath)) {
+    try {
+      const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf-8')) as {
+        editionCount?: number;
+      };
+      if (
+        typeof baseline.editionCount === 'number' &&
+        baseline.editionCount > 0 &&
+        snapReport.editionCount < baseline.editionCount
+      ) {
+        throw new Error(
+          `ANTI-HISTORY-LOSS GUARD: Refusing to persist snapshot with ${snapReport.editionCount} edition(s) ` +
+            `(restored baseline had ${baseline.editionCount}). Past editions must never be silently dropped.`,
+        );
+      }
+    } catch (guardErr) {
+      if (guardErr instanceof Error && guardErr.message.includes('ANTI-HISTORY-LOSS GUARD')) {
+        throw guardErr;
+      }
+    }
+  }
+
   const rawSnap = fs.readFileSync(snapReport.dbPath);
   const gzDb = zlib.gzipSync(rawSnap, { level: 9 });
 

@@ -3,15 +3,18 @@ import {
   BotSettings,
   Edition,
   JargonTerm,
+  MarketIndicator,
   PriorityTier,
   RawTweet,
   SchematicStep,
   Story,
   StoryExplainer,
+  StoryScope,
   UrgencyLevel,
 } from '../../shared/types.js';
 import { RuntimeSecrets } from '../config.js';
 import { cleanAndRankTweets, type CleaningReport } from '../pipeline/cleaner.js';
+import { formatMarketContextForPrompt } from '../scrapers/marketDataScraper.js';
 import { LogFn } from '../scrapers/playwrightScraper.js';
 import { generateStructuredJson } from './llmClient.js';
 
@@ -114,6 +117,7 @@ interface LlmStoryOutput {
     jargonBuster?: Array<{ term?: string; meaning?: string }>;
   };
   category: string;
+  scope?: StoryScope;
   isImportant: boolean;
   importanceScore: number;
   priorityTier?: PriorityTier;
@@ -181,6 +185,18 @@ interface LlmEditionOutput {
   topThemes: string[];
   editorialNote: string;
   stories: LlmStoryOutput[];
+}
+
+function inferScopeFromTweets(tweets: RawTweet[], headline: string): StoryScope {
+  if (tweets.some((t) => t.sourceChannel.startsWith('national:'))) return 'national';
+  if (
+    /\b(france|french|macron|paris|sénat|senat|assemblée nationale|journal officiel|bercy|insee|cac\s?40|oat\b|cnil|amf|matignon|élysée|elysee|49\.3|plf|plfss|vie-publique)\b/i.test(
+      `${headline} ${tweets.map((t) => t.text).join(' ')}`,
+    )
+  ) {
+    return 'national';
+  }
+  return 'international';
 }
 
 function classifyCategoryHeuristic(text: string, categories: string[]): string {
@@ -368,6 +384,7 @@ function buildHeuristicEdition(
         jargonBuster: [],
       },
       category,
+      scope: inferScopeFromTweets(cluster, headline),
       isImportant,
       importanceScore,
       readingRank: idx + 1,
@@ -423,6 +440,7 @@ export async function generateJournalismEdition(
   settings: BotSettings,
   secrets: RuntimeSecrets,
   log: LogFn,
+  marketPulse: MarketIndicator[] = [],
 ): Promise<{ edition: Edition; stories: Story[]; providerUsed: string }> {
   if (tweets.length === 0) {
     throw new Error('No high-signal tweets available to build an edition.');
@@ -433,10 +451,11 @@ export async function generateJournalismEdition(
     .join('\n');
 
   const validCategoryNames = new Set(settings.categories.map((c) => c.name));
-  const fallbackCategory = settings.categories[0]?.name || 'AI Industry';
+  const fallbackCategory = settings.categories[0]?.name || 'Law, Policy & Regulation';
 
-  const tweetIndex = tweets.slice(0, 50).map((t) => ({
+  const tweetIndex = tweets.slice(0, 75).map((t) => ({
     id: t.id,
+    source: t.source,
     handle: `@${t.authorHandle}`,
     author: t.authorName,
     verified: t.authorVerified,
@@ -449,43 +468,52 @@ export async function generateJournalismEdition(
       views: t.views,
     },
     preScore: t.preScore,
-    text: t.text.slice(0, 650),
-    quoted: t.quotedText ? `${t.quotedAuthor || ''}: ${t.quotedText.slice(0, 260)}` : undefined,
+    text: t.text.slice(0, 560),
+    quoted: t.quotedText ? `${t.quotedAuthor || ''}: ${t.quotedText.slice(0, 220)}` : undefined,
     links: t.externalUrls.slice(0, 2),
   }));
 
-  const systemPrompt = `You are the Managing Editor and Lead Technology Journalist of "${settings.publicationName}", an elite digital broadsheet newspaper modeled after the Financial Times, The Information, and Stratechery.
+  const marketBlock = formatMarketContextForPrompt(marketPulse);
+  const homeCountry = (settings.homeCountry || 'FR').toUpperCase();
 
-Your mission: Turn raw posts scraped from the reader's X (Twitter) feed into crisp, authoritative, noise-free daily journalism.
+  const systemPrompt = `You are the Managing Editor and Lead Intelligence Journalist of "${settings.publicationName}", a high-velocity digital broadsheet modeled after the Financial Times, The Economist, and Stratechery.
+
+Your mission: Turn raw X posts AND official primary government/central-bank/wire dispatches into fast, crystal-clear, actionable daily intelligence covering BOTH National (${homeCountry === 'FR' ? 'France & EU' : homeCountry}) AND International developments.
+
+LIVE VERIFIED MARKET DATA (cite ONLY these real numbers if referencing current market levels):
+${marketBlock}
 
 EDITORIAL STANDARDS:
 1. FOCUS & PRIORITY: The reader primarily tracks: ${settings.editorialFocus}.
-   - SHADOW-DUMP & REAL-WORLD SIGNAL PRIORITY: Governments, parliaments, regulators, and markets frequently push major laws (especially January 1 effective-date laws, tax/regulatory changes, executive decrees, surveillance/digital-ID bills, court rulings), sovereign economic/political moves, tariffs, sanctions, and bond/FX/commodity shocks under the cover of holidays and New Year media noise. Actively hunt for and elevate those real-world legislative, macroeconomic, market-moving, and geopolitical developments to the top of the paper alongside major frontier AI moves.
-2. CLUSTER RELATED POSTS (BUT NEVER BUNDLE UNRELATED LAWS): If multiple tweets discuss the EXACT same law, market move, geopolitical event, release, or paper, merge them into ONE comprehensive multi-source story citing all relevant tweet IDs. However, NEVER lump unrelated laws or separate countries/states into one grab-bag roundup headline (e.g., do NOT combine a federal tariff/vehicle ban and a separate state tax law in the same story) — give each distinct law, decree, or country event its own focused, independently verifiable story naming the exact bill, country/state, or agency in the headline!
-3. RUTHLESSLY FILTER DISTRACTIONS & HOLIDAY NOISE: Completely ignore New Year's Eve celebrations, fireworks, countdowns, "Happy New Year / 2026 wrapped" nostalgia, ceremonial greetings, celebrity gossip, memes, vague engagement bait, self-promo "New Year gift" packs, or low-substance banter. Only cover a New Year-timed item if a REAL law, policy, tax, tariff, geopolitical move, or market shock is actually taking effect.
-4. PRIORITY RANKING & IMPORTANT TIER: Rank EVERY story cleanly from MOST important (score 95-100) down to LEAST important (score 40-65). Assign each story a "priorityTier" telling the reader explicitly how urgently to read it:
-   - "must_read": Top 1-3 truly pivotal, must-read-first stories today (score 88-100, isImportant: true, urgency: "breaking" or "high")
-   - "should_read": Next 2-4 important stories worth going through carefully (score 78-87, isImportant: true, urgency: "high")
-   - "worth_scanning": Solid updates worth skimming the takeaways (score 62-77, isImportant: false, urgency: "standard")
-   - "optional": Lower-priority interesting items safe to skip if busy (score 40-61, isImportant: false, urgency: "digest")
-   Also write a crisp 1-sentence "priorityReason" directly advising the reader WHY this story is a priority to read now (or why a quick skim is enough).
+   - SHADOW-DUMP & REAL-WORLD SIGNAL PRIORITY: Governments, parliaments, regulators, and markets frequently push major laws (especially January 1 effective-date laws, tax/regulatory changes, executive decrees, surveillance/digital-ID bills, court rulings), sovereign economic/political moves, tariffs, sanctions, and bond/FX/commodity shocks under the cover of holidays and media noise. Actively hunt for and elevate those real-world legislative, macroeconomic, market-moving, and geopolitical developments to the top of the paper alongside major frontier AI moves.
+   - DUAL-SCOPE MANDATE (NATIONAL vs INTERNATIONAL): Every story MUST set "scope":
+     * "national": Stories centered on ${homeCountry === 'FR' ? 'France (French laws, Journal Officiel decrees, Assemblée/Sénat, taxes/budget/PLF, INSEE, CAC 40, OAT yields, CNIL/AMF, French politics) or EU-wide rules directly affecting France' : homeCountry}. Aim to include **3 to 5 high-signal National stories** whenever national signals are present in the input wire!
+     * "international": Global macro, US/Asia/Middle East/Europe geopolitics, global markets, central banks, and international AI/tech industry moves.
+   - Always write the primary edition output in clear, authoritative **English** (even when synthesizing French primary sources from Vie-Publique, Sénat, INSEE, Le Monde, or French X posts — a dedicated French translation pass follows).
+2. CLUSTER RELATED POSTS (BUT NEVER BUNDLE UNRELATED LAWS): If multiple items discuss the EXACT same law, decree, market move, geopolitical event, or release, merge them into ONE comprehensive multi-source story citing all relevant item IDs. However, NEVER lump unrelated laws or separate countries/states into one grab-bag roundup headline — give each distinct law, decree, or country event its own focused, independently verifiable story naming the exact bill, country/state, or agency in the headline!
+3. RUTHLESSLY FILTER DISTRACTIONS & HOLIDAY NOISE: Completely ignore New Year's Eve celebrations, fireworks, countdowns, "Happy New Year / 2026 wrapped" nostalgia, ceremonial greetings, celebrity gossip, memes, vague engagement bait, self-promo giveaways, or low-substance banter.
+4. PRIORITY RANKING & IMPORTANT TIER: Rank EVERY story cleanly from MOST important (score 95-100) down to LEAST important (score 45-65). Assign "priorityTier":
+   - "must_read": Top 2-4 truly pivotal, act-fast stories today (score 88-100, isImportant: true, urgency: "breaking" or "high")
+   - "should_read": Next 3-5 important stories worth reading carefully (score 78-87, isImportant: true, urgency: "high")
+   - "worth_scanning": Solid updates worth skimming (score 62-77, isImportant: false, urgency: "standard")
+   - "optional": Lower-priority items safe to skip when busy (score 40-61, isImportant: false, urgency: "digest")
+   Write a crisp 1-sentence "priorityReason" directly advising WHY to read/act now.
 5. CATEGORIES: Assign EVERY story to EXACTLY ONE of these categories:
 ${categoryList}
-6. FACTUAL ATTRIBUTION: Only report facts supported by the provided tweets. Attribute statements accurately to @handles. Clearly distinguish confirmed announcements from rumors, opinions, or commentary.
-7. JOURNALISTIC TONE: Crisp broadsheet headlines (no clickbait, no emojis in headlines), tight subheads ("dek"), 2-4 clean reporting paragraphs per story, an analytical "whyItMatters" insight, and 2-4 sharp bullet "keyPoints".
-8. PLAIN-ENGLISH EXPLAINER, ANALOGY & VISUAL SCHEMATIC (REQUIRED ON EVERY STORY):
-   Make even highly technical AI, economics, or geopolitics stories effortless to grasp in seconds:
-   - "simpleExplanation": 2 plain-English sentences explaining the background context and what actually happened, zero unexplained jargon.
-   - "analogy": 1 vivid, concrete everyday real-world analogy ("Think of it like...") that makes a non-expert instantly get the core mechanism or impact.
-   - "schematicSteps": An ordered 3-to-4 step cause-and-effect / architecture flow diagram (Step 1 --> Step 2 --> Step 3 --> Outcome), where each step has a crisp "label" (2-5 words) and short "detail" (5-12 words) showing visually how A leads to B leads to C.
-   - "jargonBuster": 1 to 3 technical terms, acronyms, or names from the story defined in one plain sentence each (empty array [] if no jargon).
+6. FACTUAL ATTRIBUTION: Only report facts supported by the provided items and live market data. Attribute statements accurately to official agencies, outlets, or @handles.
+7. JOURNALISTIC TONE: Crisp broadsheet headlines (no clickbait, no emojis), tight subheads ("dek"), 2-4 clean reporting paragraphs per story, a sharp "whyItMatters" insight, and 2-4 bullet "keyPoints".
+8. PLAIN-ENGLISH EXPLAINER, ANALOGY, VISUAL SCHEMATIC & GLOSSARY (REQUIRED ON EVERY STORY):
+   - "simpleExplanation": 2 plain-English sentences explaining background context and what happened, zero unexplained jargon.
+   - "analogy": 1 vivid everyday real-world analogy ("Think of it like...") that makes a non-expert instantly get the core mechanism.
+   - "schematicSteps": An ordered 3-to-4 step causal flow (Step 1 --> Step 2 --> Step 3 --> Outcome), each with a crisp "label" (2-5 words) and short "detail" (5-12 words).
+   - "jargonBuster": 2 to 4 technical, legal, or financial terms/acronyms that ACTUALLY APPEAR in the story text, defined in one plain sentence each (so the reader UI can highlight them inline!).
 
 Respond ONLY with valid JSON matching this exact schema:
 {
-  "editionTitle": "Short punchy broadsheet banner title for today's edition (max 95 chars)",
-  "executiveBrief": "A cohesive 3-4 sentence 60-second briefing summarizing the day's biggest developments across AI and trending topics.",
+  "editionTitle": "Short punchy broadsheet banner title (max 95 chars)",
+  "executiveBrief": "Cohesive 3-4 sentence 60-second briefing covering today's biggest National (France/EU) AND International developments.",
   "topThemes": ["Theme 1 (3-6 words)", "Theme 2", "Theme 3"],
-  "editorialNote": "One concise sentence on today's feed signal volume and editorial curation.",
+  "editorialNote": "One concise sentence on today's wire volume (X + primary official feeds) and curation.",
   "stories": [
     {
       "headline": "Broadsheet headline without emojis",
@@ -500,29 +528,30 @@ Respond ONLY with valid JSON matching this exact schema:
         "schematicSteps": [
           { "label": "Trigger / Input", "detail": "Short clear cause or mechanism" },
           { "label": "Mechanism", "detail": "What changes under the hood" },
-          { "label": "Real-World Impact", "detail": "What this means for users or markets" }
+          { "label": "Real-World Impact", "detail": "What this means for citizens or markets" }
         ],
         "jargonBuster": [
-          { "term": "Technical Term", "meaning": "Simple 1-sentence definition." }
+          { "term": "Exact Term Used In Text", "meaning": "Simple 1-sentence definition with concrete intuition." }
         ]
       },
       "category": "Exact category name from the allowed list",
+      "scope": "national" | "international",
       "isImportant": true,
       "importanceScore": 95,
       "priorityTier": "must_read",
-      "priorityReason": "Read #1 today: major frontier release that directly shifts how AI agents run in production.",
+      "priorityReason": "Read #1 today: major policy/market shift with immediate impact.",
       "urgency": "breaking",
       "tags": ["Tag1", "Tag2", "Tag3"],
-      "sourceTweetIds": ["exact_tweet_id_1", "exact_tweet_id_2"]
+      "sourceTweetIds": ["exact_item_id_1", "exact_item_id_2"]
     }
   ]
 }`;
 
   const userPrompt = `Today's edition date: ${editionDate} (Edition #${editionNumber}).
-Below are ${tweetIndex.length} pre-scored posts collected from the user's X feed over the last ${settings.lookbackHours} hours.
-Produce between 6 and 16 high-signal stories (or fewer if fewer distinct newsworthy events exist), sorted by importanceScore descending.
+Below are ${tweetIndex.length} pre-scored signals collected from X + official France/EU/US primary feeds over the last ${settings.lookbackHours} hours.
+Produce between 8 and 14 high-signal, non-overlapping stories (targeting 3-5 National France/EU stories + 5-9 International stories), sorted by importanceScore descending.
 
-POSTS JSON:
+SIGNALS JSON:
 ${JSON.stringify(tweetIndex)}`;
 
   try {
@@ -540,6 +569,7 @@ ${JSON.stringify(tweetIndex)}`;
     }
 
     const validTweetIds = new Set(tweets.map((t) => t.id));
+    const tweetLookup = new Map(tweets.map((t) => [t.id, t]));
     const rawStories = Array.isArray(llmResult.data.stories) ? llmResult.data.stories : [];
     if (rawStories.length === 0) {
       throw new Error('AI Editorial Desk returned 0 stories.');
@@ -588,6 +618,13 @@ ${JSON.stringify(tweetIndex)}`;
           defaultPriorityReason(priorityTier, category, importanceScore);
 
         const storySlug = slugify(headline) || `story-${idx + 1}`;
+        const matchedSourceTweets = sourceIds
+          .map((id) => tweetLookup.get(id))
+          .filter((t): t is RawTweet => Boolean(t));
+        const scope: StoryScope =
+          s.scope === 'national' || s.scope === 'international'
+            ? s.scope
+            : inferScopeFromTweets(matchedSourceTweets, headline);
         return {
           id: makeStableStoryId(editionDate, storySlug, usedStoryIds),
           editionDate,
@@ -602,6 +639,7 @@ ${JSON.stringify(tweetIndex)}`;
             : [],
           explainer: normalizeExplainer(s.explainer),
           category,
+          scope,
           isImportant: isImportant || priorityTier === 'must_read',
           importanceScore,
           readingRank: idx + 1,

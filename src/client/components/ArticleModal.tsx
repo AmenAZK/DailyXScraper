@@ -19,7 +19,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { Story } from '../../shared/types';
+import { JargonTerm, Story } from '../../shared/types';
 import {
   Language,
   UI_COPY,
@@ -33,6 +33,7 @@ import {
   THEME_OPTIONS,
   ThemeMode,
 } from '../theme';
+import { ActionPlaybookCard } from './ActionPlaybookCard';
 import { AudioPlayer } from './AudioPlayer';
 import { DeepAnalysisCard } from './DeepAnalysisCard';
 import { ExplainerCard } from './ExplainerCard';
@@ -64,29 +65,83 @@ function formatNumber(n: number): string {
   return String(n);
 }
 
-function renderWithHandles(text: string): React.ReactNode {
-  const parts = text.split(/(@[A-Za-z0-9_]{1,20})/g);
-  return parts.map((part, idx) =>
-    part.startsWith('@') ? (
-      <a
-        key={idx}
-        href={`https://x.com/${part.slice(1)}`}
-        target="_blank"
-        rel="noreferrer"
-        style={{
-          color: 'var(--accent-ai)',
-          fontFamily: 'var(--font-sans)',
-          fontSize: '0.92em',
-          fontWeight: 600,
-          textDecoration: 'none',
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const InlineTermChip: React.FC<{ label: string; meaning: string }> = ({ label, meaning }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="inline-term-wrap">
+      <button
+        type="button"
+        className={`inline-term-btn ${open ? 'is-open' : ''}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
         }}
+        title={meaning}
       >
-        {part}
-      </a>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    ),
+        {label}
+      </button>
+      {open && (
+        <span className="inline-term-popover" role="tooltip">
+          <strong>{label}:</strong> {meaning}
+        </span>
+      )}
+    </span>
   );
+};
+
+function renderWithHandlesAndGlossary(
+  text: string,
+  glossary?: JargonTerm[],
+): React.ReactNode {
+  const validTerms = (glossary || [])
+    .filter((g) => g.term && g.term.trim().length >= 2 && g.meaning)
+    .sort((a, b) => b.term.length - a.term.length);
+
+  const termLookup = new Map(validTerms.map((g) => [g.term.trim().toLowerCase(), g.meaning]));
+  const tokenPatterns = ['@[A-Za-z0-9_]{1,20}'];
+  for (const g of validTerms) {
+    tokenPatterns.push(`\\b${escapeRegExp(g.term.trim())}\\b`);
+  }
+  const combinedRe = new RegExp(`(${tokenPatterns.join('|')})`, 'gi');
+
+  const parts = text.split(combinedRe);
+  const highlightedOnce = new Set<string>();
+
+  return parts.map((part, idx) => {
+    if (!part) return null;
+    if (part.startsWith('@') && /^@[A-Za-z0-9_]{1,20}$/.test(part)) {
+      return (
+        <a
+          key={idx}
+          href={`https://x.com/${part.slice(1)}`}
+          target="_blank"
+          rel="noreferrer"
+          style={{
+            color: 'var(--accent-ai)',
+            fontFamily: 'var(--font-sans)',
+            fontSize: '0.92em',
+            fontWeight: 600,
+            textDecoration: 'none',
+          }}
+        >
+          {part}
+        </a>
+      );
+    }
+
+    const lower = part.toLowerCase();
+    const meaning = termLookup.get(lower);
+    if (meaning && !highlightedOnce.has(lower)) {
+      highlightedOnce.add(lower);
+      return <InlineTermChip key={idx} label={part} meaning={meaning} />;
+    }
+
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
 }
 
 export const ArticleModal: React.FC<ArticleModalProps> = ({
@@ -336,7 +391,12 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
                   className="btn"
                   style={{ textDecoration: 'none', padding: '4px 9px', fontSize: 11.5 }}
                 >
-                  {t.openOnX} <ExternalLink size={12} />
+                  {tweet.source === 'primary_feed'
+                    ? lang === 'fr'
+                      ? 'Source officielle'
+                      : 'Official Source'
+                    : t.openOnX}{' '}
+                  <ExternalLink size={12} />
                 </a>
               </div>
 
@@ -433,6 +493,15 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
               <div className="meta-row">
                 <span className="rank-pill">
                   {t.rank} #{story.readingRank}
+                </span>
+                <span className={`badge ${story.scope === 'national' ? 'badge-scope-national' : 'badge-scope-intl'}`}>
+                  {story.scope === 'national'
+                    ? lang === 'fr'
+                      ? '🇫🇷 France / UE'
+                      : '🇫🇷 France (National)'
+                    : lang === 'fr'
+                      ? '🌍 International'
+                      : '🌍 International'}
                 </span>
                 <span className={`badge ${tier.className}`}>{tier.label}</span>
                 <span className={`badge ${ver.className}`}>
@@ -570,6 +639,14 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             </div>
           )}
 
+          {story.deepAnalysis?.actionPlaybook && story.deepAnalysis.actionPlaybook.length > 0 && (
+            <ActionPlaybookCard
+              lang={lang}
+              story={story}
+              steps={story.deepAnalysis.actionPlaybook}
+            />
+          )}
+
           {story.explainer && <ExplainerCard lang={lang} explainer={story.explainer} />}
 
           {story.keyPoints.length > 0 && (
@@ -596,7 +673,7 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
               </div>
               <ul className="key-points-list" style={{ marginBottom: 0 }}>
                 {story.keyPoints.map((pt, i) => (
-                  <li key={i}>{renderWithHandles(pt)}</li>
+                  <li key={i}>{renderWithHandlesAndGlossary(pt, story.explainer?.jargonBuster)}</li>
                 ))}
               </ul>
             </div>
@@ -608,7 +685,9 @@ export const ArticleModal: React.FC<ArticleModalProps> = ({
             data-font-family={fontFamily}
           >
             {story.bodyParagraphs.map((para, idx) => (
-              <p key={idx}>{renderWithHandles(para)}</p>
+              <p key={idx}>
+                {renderWithHandlesAndGlossary(para, story.explainer?.jargonBuster)}
+              </p>
             ))}
           </div>
 

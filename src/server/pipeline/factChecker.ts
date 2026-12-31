@@ -70,10 +70,31 @@ const PRIMARY_OFFICIAL_HANDLES = new Set([
   'nicktimiraos',
   'ianbremmer',
   'elerianm',
+  'viepubliquefr',
+  'senat',
+  'insee_fr',
+  'cnil',
+  'eurlex',
+  'ecb',
+  'fedregister',
+  'federalreserve',
+  'lemonde_eco',
+  'lemonde_pol',
+  'france24',
+  'cnbc',
+  'cnbcworld',
+  'bbcbusiness',
+  'bbcworld',
+  'afpfr',
+  'lesechos',
+  'lemondefr',
+  'publicsenat',
+  'banquedefrance',
+  'l_assemblee',
 ]);
 
 const PRIMARY_TRUSTED_DOMAINS =
-  /openai\.com|anthropic\.com|deepmind\.google|blog\.google|ai\.meta\.com|huggingface\.co|github\.com|arxiv\.org|nvidia\.com|reuters\.com|bloomberg\.com|ft\.com|wsj\.com|cnbc\.com|barrons\.com|economist\.com|politico\.com|politico\.eu|axios\.com|techcrunch\.com|theverge\.com|wired\.com|theinformation\.com|apnews\.com|bbc\.com|bbc\.co\.uk|sec\.gov|federalreserve\.gov|congress\.gov|federalregister\.gov|whitehouse\.gov|treasury\.gov|europa\.eu|ecb\.europa\.eu|imf\.org|bis\.org|dexerto\.com/i;
+  /vie-publique\.fr|legifrance\.gouv\.fr|senat\.fr|assemblee-nationale\.fr|insee\.fr|cnil\.fr|amf-france\.org|banque-france\.fr|economie\.gouv\.fr|eur-lex\.europa\.eu|lemonde\.fr|lesechos\.fr|france24\.com|openai\.com|anthropic\.com|deepmind\.google|blog\.google|ai\.meta\.com|huggingface\.co|github\.com|arxiv\.org|nvidia\.com|reuters\.com|bloomberg\.com|ft\.com|wsj\.com|cnbc\.com|barrons\.com|economist\.com|politico\.com|politico\.eu|axios\.com|techcrunch\.com|theverge\.com|wired\.com|theinformation\.com|apnews\.com|bbc\.com|bbc\.co\.uk|sec\.gov|federalreserve\.gov|congress\.gov|federalregister\.gov|whitehouse\.gov|treasury\.gov|europa\.eu|ecb\.europa\.eu|imf\.org|bis\.org|dexerto\.com/i;
 
 const FETCH_HEADERS = {
   'User-Agent':
@@ -313,9 +334,26 @@ async function gatherStoryEvidence(
     .map((id) => tweetMap.get(id))
     .filter((t): t is RawTweet => Boolean(t));
 
+  // Official/wire primary_feed items already carry direct verified URLs & timestamps
+  const feedPrimarySources: VerificationSource[] = sourceTweets
+    .filter((t) => t.source === 'primary_feed')
+    .slice(0, 3)
+    .map((t) => {
+      const ageMs = Math.max(0, Date.now() - new Date(t.postedAt).getTime());
+      return {
+        title: t.text.slice(0, 140),
+        outlet: t.authorName,
+        url: t.url,
+        publishedAt: t.postedAt,
+        ageDays: Number((ageMs / (86_400 * 1000)).toFixed(1)),
+        engine: 'primary_url' as const,
+      };
+    });
+
   const externalPrimaryUrls = Array.from(
     new Set(
       sourceTweets
+        .filter((t) => t.source !== 'primary_feed')
         .flatMap((t) => t.externalUrls || [])
         .filter((u) => PRIMARY_TRUSTED_DOMAINS.test(u)),
     ),
@@ -328,7 +366,10 @@ async function gatherStoryEvidence(
     Promise.all(externalPrimaryUrls.map((u) => inspectPrimarySourceUrl(u))),
   ]);
 
-  const primarySources = primaryResults.filter((x): x is VerificationSource => Boolean(x));
+  const primarySources = deduplicateSources([
+    ...feedPrimarySources,
+    ...primaryResults.filter((x): x is VerificationSource => Boolean(x)),
+  ]);
   let combinedNews = deduplicateSources([...gRecent, ...bingHits, ...gAll]);
   let activeTokens = queryTokens;
 
