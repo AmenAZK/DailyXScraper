@@ -1,5 +1,173 @@
 import { BotSettings, RawTweet } from '../../shared/types.js';
 
+const POLICY_LAW_KEYWORDS = [
+  'new law',
+  'signed into law',
+  'takes effect',
+  'taking effect',
+  'effective jan',
+  'effective january',
+  'quietly passed',
+  'legislation',
+  'passed bill',
+  'senate passed',
+  'house passed',
+  'parliament',
+  'executive order',
+  'presidential decree',
+  'decree',
+  'regulation',
+  'regulatory',
+  'crackdown',
+  'tax hike',
+  'tax cut',
+  'new tax',
+  'capital gains',
+  'wealth tax',
+  'digital id',
+  'surveillance',
+  'cbdc',
+  'capital controls',
+  'antitrust',
+  'supreme court',
+  'court ruled',
+  'court ruling',
+  'ban takes effect',
+  'banned',
+  'export controls',
+  'privacy law',
+  'ai act',
+  'crypto regulation',
+  'statutory',
+  'enforcement',
+  'directive',
+  'amendment',
+  'referendum',
+  'subsidy',
+  'deregulation',
+  'price cap',
+  'minimum wage',
+  'immigration law',
+  'labor law',
+  'energy bill',
+  'budget bill',
+  'spending bill',
+  'defense bill',
+];
+
+const MARKET_MACRO_KEYWORDS = [
+  'yield',
+  'yields',
+  'treasury',
+  'treasuries',
+  'bond',
+  'bonds',
+  'fed ',
+  'federal reserve',
+  'fomc',
+  'ecb',
+  'boj',
+  'pboc',
+  'central bank',
+  'interest rate',
+  'rate cut',
+  'rate hike',
+  'inflation',
+  'cpi',
+  'pce',
+  'gdp',
+  'recession',
+  'tariff',
+  'tariffs',
+  'trade war',
+  'selloff',
+  'sell-off',
+  'market crash',
+  'plunge',
+  'surges',
+  'nasdaq',
+  's&p 500',
+  's&p500',
+  'dow jones',
+  'oil price',
+  'crude oil',
+  'brent',
+  'wti',
+  'opec',
+  'gold',
+  'silver',
+  'bitcoin',
+  'liquidity',
+  'debt ceiling',
+  'sovereign debt',
+  'default',
+  'devaluation',
+  'currency',
+  'forex',
+  'dollar',
+  'yen',
+  'yuan',
+  'euro',
+  'ipo',
+  'acquisition',
+  'merger',
+  'bankruptcy',
+  'insolvent',
+  'hedge fund',
+  'wall street',
+  'basis points',
+  '10y',
+  '10-year',
+];
+
+const GEOPOLITICS_KEYWORDS = [
+  'sanctions',
+  'airstrike',
+  'strikes',
+  'missile',
+  'military',
+  'ceasefire',
+  'invasion',
+  'nato',
+  'brics',
+  'coup',
+  'martial law',
+  'state of emergency',
+  'protest',
+  'protests',
+  'election',
+  'elections',
+  'prime minister',
+  'chancellor',
+  'foreign minister',
+  'diplomatic',
+  'embargo',
+  'pipeline',
+  'strait of hormuz',
+  'red sea',
+  'south china sea',
+  'taiwan',
+  'ukraine',
+  'russia',
+  'iran',
+  'israel',
+  'china',
+  'european union',
+  'g7',
+  'g20',
+  'imf',
+  'world bank',
+  'pentagon',
+  'kremlin',
+  'beijing',
+  'brussels',
+  'geopolit',
+  'sovereign',
+  'border',
+  'treaty',
+  'coalition',
+];
+
 const AI_PRIORITY_KEYWORDS = [
   'ai',
   'llm',
@@ -29,27 +197,19 @@ const AI_PRIORITY_KEYWORDS = [
   'inference',
   'rlhf',
   'transformer',
-  'diffusion',
   'multimodal',
   'robotics',
-  'embodied',
   'alignment',
-  'interpretability',
   'arxiv',
   'agi',
   'mcp',
-  'cursor',
-  'copilot',
-  'coding model',
-  'fine-tune',
-  'quantization',
   'datacent',
   'data center',
 ];
 
 const SPAM_AND_BAIT_PATTERNS = [
   // Ultra-low-value reactions
-  /^(gm|gn|good morning|good night|lol|lmao|lmfao|this|facts|real|agree|agreed|true|same|fr|wow|nice|huge|wild|insane|cooking|based|w|l|rip|bro|literally me)[\s!?.🙏🔥💯👀🚀]*$/i,
+  /^(gm|gn|good morning|good night|lol|lmao|lmfao|this|facts|real|agree|agreed|true|same|fr|wow|nice|huge|wild|insane|cooking|based|w|l|rip|bro|literally me)[\s!?.🙏🔥💯👀🚀🎉🥂]*$/i,
   // Engagement farming & lead magnets
   /\b(giveaway|airdrop|drop your wallet|retweet to win|like \+ rt|follow \+ rt|follow me and reply)\b/i,
   /\b(comment\s+["'“”]?[a-z0-9 ]{1,16}["'“”]?\s+(and|to)\s+(i'?ll|get|receive))\b/i,
@@ -60,8 +220,23 @@ const SPAM_AND_BAIT_PATTERNS = [
   /\b(join my newsletter|subscribe to my telegram|referral code|use code\s+[A-Z0-9]{4,})\b/i,
 ];
 
+/**
+ * Holiday / New Year distraction fluff, celebration ceremonies, personal recaps, and celebrity
+ * gossip that flood feeds during holiday news-dump windows.
+ * Only applied when a post lacks substantive policy/law/market/geopolitics signals!
+ */
+const DISTRACTION_AND_HOLIDAY_PATTERNS = [
+  /\b(happy new year|happy 202[678]|new year'?s eve party|new year'?s eve countdown|nye party|nye countdown)\b/i,
+  /\b(rings? in (?:the )?new year|ringing in (?:the )?new year|bell-ringing|drum ceremony|ball drop|times square ball|fireworks? (?:light up|display|show|over|celebration))\b/i,
+  /\b(new year'?s? resolutions?|cheers to 202[678]|here'?s to 202[678]|wishing (?:you|everyone|all) a (?:happy|wonderful|blessed|prosperous) new year)\b/i,
+  /\b(my new year gift|new year gift for you|end[- ]of[- ]year gift|holiday giveaway)\b/i,
+  /\b(2026 wrapped|my 2026 recap|our 2026 recap|what a year 2026 has been|thank you for an amazing 2026|see you in 2027|goodbye 2026|hello 2027|entering 2027 like)\b/i,
+  /\b(merry christmas|happy holidays to all|festive greetings|santa tracker)\b/i,
+  /\b(red carpet|met gala|celebrity stylist|invoiced zendaya|wardrobe malfunction|horoscope|zodiac sign)\b/i,
+];
+
 const PRIMARY_SOURCE_DOMAINS =
-  /arxiv\.org|github\.com|huggingface\.co|openai\.com|anthropic\.com|deepmind\.google|ai\.meta\.com|blog\.google|nvidia\.com|x\.ai|mistral\.ai|deepseek\.com|techcrunch\.com|theinformation\.com|reuters\.com|bloomberg\.com|ft\.com/i;
+  /reuters\.com|bloomberg\.com|ft\.com|wsj\.com|economist\.com|apnews\.com|politico\.com|politico\.eu|axios\.com|cnbc\.com|barrons\.com|congress\.gov|federalregister\.gov|whitehouse\.gov|europa\.eu|ecb\.europa\.eu|federalreserve\.gov|sec\.gov|treasury\.gov|imf\.org|bis\.org|arxiv\.org|github\.com|huggingface\.co|openai\.com|anthropic\.com|deepmind\.google|ai\.meta\.com|blog\.google|nvidia\.com|x\.ai|mistral\.ai|deepseek\.com|techcrunch\.com|theinformation\.com/i;
 
 export function decodeHtmlEntities(text: string): string {
   return text
@@ -142,12 +317,21 @@ function canonicalExternalUrl(url: string): string {
   }
 }
 
+function countKeywordHits(textLower: string, keywords: string[]): number {
+  let hits = 0;
+  for (const kw of keywords) {
+    if (textLower.includes(kw)) hits += 1;
+  }
+  return hits;
+}
+
 export interface CleaningReport {
   selected: RawTweet[];
   filtered: RawTweet[];
   stats: {
     inputCount: number;
     spamDropped: number;
+    distractionDropped: number;
     shortOrReplyDropped: number;
     duplicatesCollapsed: number;
     selectedCount: number;
@@ -155,7 +339,8 @@ export interface CleaningReport {
 }
 
 /**
- * Full cleaning, noise removal, near-duplicate collapsing, and multi-signal ranking pipeline.
+ * Full cleaning, holiday/distraction noise removal, near-duplicate collapsing,
+ * and multi-signal ranking pipeline focused on laws, macro/markets, geopolitics, and AI.
  */
 export function cleanAndRankTweets(
   rawTweets: RawTweet[],
@@ -163,9 +348,10 @@ export function cleanAndRankTweets(
 ): CleaningReport {
   const focusTokens = settings.editorialFocus
     .toLowerCase()
-    .split(/[,\s]+/)
+    .split(/[,\s/—-]+/)
     .filter((w) => w.length > 3);
 
+  const filterDistraction = settings.filterDistractionNoise !== false;
   const filtered: RawTweet[] = [];
   const candidates: Array<{
     tweet: RawTweet;
@@ -173,15 +359,19 @@ export function cleanAndRankTweets(
     tokens: Set<string>;
     canonicalLinks: string[];
     baseScore: number;
+    policyHits: number;
+    marketHits: number;
+    geoHits: number;
     aiHits: number;
     echoCount: number;
   }> = [];
 
   let spamDropped = 0;
+  let distractionDropped = 0;
   let shortOrReplyDropped = 0;
   let duplicatesCollapsed = 0;
 
-  // Step 1: Sanitize text & drop junk / spam / low-substance noise
+  // Step 1: Sanitize text & drop junk / spam / holiday distraction / low-substance noise
   for (const orig of rawTweets) {
     const cleanedText = cleanTweetText(orig.text);
     const cleanedQuote = orig.quotedText ? cleanTweetText(orig.quotedText) : undefined;
@@ -192,6 +382,11 @@ export function cleanAndRankTweets(
     };
 
     const combinedLower = `${cleanedText} ${cleanedQuote || ''}`.toLowerCase();
+    const policyHits = countKeywordHits(combinedLower, POLICY_LAW_KEYWORDS);
+    const marketHits = countKeywordHits(combinedLower, MARKET_MACRO_KEYWORDS);
+    const geoHits = countKeywordHits(combinedLower, GEOPOLITICS_KEYWORDS);
+    const aiHits = countKeywordHits(combinedLower, AI_PRIORITY_KEYWORDS);
+    const hasSubstantiveEventSignal = policyHits >= 1 || marketHits >= 2 || geoHits >= 2;
 
     // Drop spam / engagement farming / thread-bro bait
     if (SPAM_AND_BAIT_PATTERNS.some((re) => re.test(cleanedText))) {
@@ -200,6 +395,21 @@ export function cleanAndRankTweets(
         ...tweet,
         preScore: 2,
         filterNote: 'Cleaned out: spam / engagement bait',
+      });
+      continue;
+    }
+
+    // Drop holiday / New Year fluff & celebrity distraction UNLESS it carries substantive policy/market/geo news
+    if (
+      filterDistraction &&
+      !hasSubstantiveEventSignal &&
+      DISTRACTION_AND_HOLIDAY_PATTERNS.some((re) => re.test(combinedLower))
+    ) {
+      distractionDropped += 1;
+      filtered.push({
+        ...tweet,
+        preScore: 3,
+        filterNote: 'Cleaned out: holiday / distraction noise',
       });
       continue;
     }
@@ -246,7 +456,7 @@ export function cleanAndRankTweets(
       tweet.quotes * 2.1 +
       tweet.replies * 0.7 +
       tweet.views * 0.002;
-    const engagementScore = Math.min(38, Math.log10(Math.max(1, engagementRaw + 1)) * 9.2);
+    const engagementScore = Math.min(34, Math.log10(Math.max(1, engagementRaw + 1)) * 8.6);
 
     const ageHours = Math.max(
       0,
@@ -254,15 +464,30 @@ export function cleanAndRankTweets(
     );
     const recencyScore = Math.max(0, 15 - ageHours * 0.55);
 
-    let aiHits = 0;
-    for (const kw of AI_PRIORITY_KEYWORDS) {
-      if (combinedLower.includes(kw)) aiHits += 1;
-    }
     let focusHits = 0;
     for (const tok of focusTokens) {
       if (combinedLower.includes(tok)) focusHits += 1;
     }
-    const topicScore = Math.min(28, aiHits * 6 + Math.min(8, focusHits * 2));
+
+    // Prioritize quiet laws/policy, macro/market shocks, and geopolitical events alongside AI
+    const policyScore = Math.min(18, policyHits * 8);
+    const marketScore = Math.min(16, marketHits * 6.5);
+    const geoScore = Math.min(14, geoHits * 6);
+    const aiScore = Math.min(12, aiHits * 4.5);
+    const topicScore = Math.min(
+      34,
+      Math.max(policyScore, marketScore, geoScore, aiScore) +
+        Math.min(10, (policyHits > 0 ? 4 : 0) + (marketHits > 0 ? 3 : 0) + (geoHits > 0 ? 3 : 0)) +
+        Math.min(6, focusHits * 1.5),
+    );
+
+    // Extra boost for explicit "quietly passed / takes effect Jan 1 / breaking yield/tariff/law" shadow-dump signals
+    const shadowDumpBonus =
+      /\b(takes effect|taking effect|effective jan|signed into law|quietly passed|executive order|decree|tariff deadline|yield surges?|rate (?:cut|hike)|martial law|state of emergency)\b/i.test(
+        combinedLower,
+      )
+        ? 8
+        : 0;
 
     let substanceScore = 0;
     if (cleanedText.length >= 140) substanceScore += 4;
@@ -278,7 +503,7 @@ export function cleanAndRankTweets(
 
     const baseScore = Math.min(
       95,
-      Math.round(engagementScore + recencyScore + topicScore + substanceScore),
+      Math.round(engagementScore + recencyScore + topicScore + shadowDumpBonus + substanceScore),
     );
 
     const normText = normalizeForDedupe(cleanedText);
@@ -288,6 +513,9 @@ export function cleanAndRankTweets(
       tokens: tokenSet(normText),
       canonicalLinks: tweet.externalUrls.map(canonicalExternalUrl),
       baseScore,
+      policyHits,
+      marketHits,
+      geoHits,
       aiHits,
       echoCount: 1,
     });
@@ -345,11 +573,17 @@ export function cleanAndRankTweets(
       const echoSuffix =
         item.echoCount > 1 ? ` • echoed by ${item.echoCount} posts` : '';
       const label =
-        item.aiHits >= 2
-          ? `High-signal AI (${finalScore}/100${echoSuffix})`
-          : finalScore >= 65
-            ? `Top signal (${finalScore}/100${echoSuffix})`
-            : `Feed signal (${finalScore}/100${echoSuffix})`;
+        item.policyHits >= 1
+          ? `Law & Policy signal (${finalScore}/100${echoSuffix})`
+          : item.marketHits >= 2
+            ? `Macro & Market shock (${finalScore}/100${echoSuffix})`
+            : item.geoHits >= 2
+              ? `Geopolitics signal (${finalScore}/100${echoSuffix})`
+              : item.aiHits >= 2
+                ? `High-signal AI (${finalScore}/100${echoSuffix})`
+                : finalScore >= 65
+                  ? `Top signal (${finalScore}/100${echoSuffix})`
+                  : `Feed signal (${finalScore}/100${echoSuffix})`;
 
       return {
         ...item.tweet,
@@ -375,6 +609,7 @@ export function cleanAndRankTweets(
     stats: {
       inputCount: rawTweets.length,
       spamDropped,
+      distractionDropped,
       shortOrReplyDropped,
       duplicatesCollapsed,
       selectedCount: selected.length,

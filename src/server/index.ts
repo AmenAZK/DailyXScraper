@@ -2,11 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
+import cron from 'node-cron';
 import {
+  BotSettings,
   CredentialsStatus,
   PipelineProgressEvent,
 } from '../shared/types.js';
 import {
+  HOST,
   PORT,
   PROJECT_ROOT,
   calculateApifyCostEstimate,
@@ -14,6 +17,7 @@ import {
 } from './config.js';
 import { AUDIO_DIR } from './ai/narrator.js';
 import {
+  closeDbCleanly,
   getAllRecentTweetsForWire,
   getBookmarkedStories,
   getEditionWithStories,
@@ -22,6 +26,7 @@ import {
   listScrapeRuns,
   loadSecrets,
   loadSettings,
+  markInterruptedRunsFailed,
   saveSecrets,
   saveSettings,
   searchStories,
@@ -35,16 +40,38 @@ import {
   rebuildEditionFromStoredTweets,
   runFullPipeline,
 } from './pipeline.js';
-import { getSchedulerStatus, reloadScheduler } from './scheduler.js';
+import { getSchedulerStatus, reloadScheduler, stopScheduler } from './scheduler.js';
 import { loginToXInteractive, syncFollowingViaPlaywright } from './scrapers/playwrightScraper.js';
 import { syncFollowingViaApify } from './scrapers/apifyScraper.js';
 import { exportStaticWebsite } from './exportStatic.js';
 
 const app = express();
-app.use(cors());
+
+const extraAllowedOrigins = new Set(
+  (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (
+        !origin ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin) ||
+        extraAllowedOrigins.has(origin)
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin not allowed by CORS policy: ${origin}`));
+    },
+  }),
+);
 app.use(express.json({ limit: '2mb' }));
 
-// Initialize SQLite & seed preview edition if database is brand new
+// Initialize SQLite, recover any interrupted runs & seed preview edition if database is brand new
+markInterruptedRunsFailed();
 seedDemoEditionIfEmpty();
 reloadScheduler(true);
 
@@ -147,7 +174,7 @@ app.get('/api/settings', (_req, res) => {
 
 app.put('/api/settings', (req, res) => {
   const body = req.body as {
-    settings?: Record<string, unknown>;
+    settings?: Partial<BotSettings>;
     secrets?: {
       apifyToken?: string;
       geminiApiKey?: string;
@@ -156,7 +183,37 @@ app.put('/api/settings', (req, res) => {
     };
   };
 
-  const savedSettings = body.settings ? saveSettings(body.settings) : loadSettings();
+  let sanitizedSettings: Partial<BotSettings> | undefined;
+  if (body.settings && typeof body.settings === 'object') {
+    sanitizedSettings = { ...body.settings };
+    if (
+      typeof sanitizedSettings.scrapeCron === 'string' &&
+      !cron.validate(sanitizedSettings.scrapeCron.trim())
+    ) {
+      res.status(400).json({
+        error: `Invalid cron expression: "${sanitizedSettings.scrapeCron}"`,
+      });
+      return;
+    }
+    if (sanitizedSettings.lookbackHours !== undefined) {
+      const h = Number(sanitizedSettings.lookbackHours);
+      sanitizedSettings.lookbackHours = Number.isFinite(h) ? Math.max(1, Math.min(168, Math.round(h))) : 24;
+    }
+    if (sanitizedSettings.apifyMaxItems !== undefined) {
+      const m = Number(sanitizedSettings.apifyMaxItems);
+      sanitizedSettings.apifyMaxItems = Number.isFinite(m) ? Math.max(40, Math.min(5000, Math.round(m))) : 120;
+    }
+    if (sanitizedSettings.playwrightMaxTweets !== undefined) {
+      const m = Number(sanitizedSettings.playwrightMaxTweets);
+      sanitizedSettings.playwrightMaxTweets = Number.isFinite(m) ? Math.max(20, Math.min(500, Math.round(m))) : 120;
+    }
+    if (sanitizedSettings.playwrightScrollRounds !== undefined) {
+      const r = Number(sanitizedSettings.playwrightScrollRounds);
+      sanitizedSettings.playwrightScrollRounds = Number.isFinite(r) ? Math.max(3, Math.min(100, Math.round(r))) : 18;
+    }
+  }
+
+  const savedSettings = sanitizedSettings ? saveSettings(sanitizedSettings) : loadSettings();
   if (body.secrets) {
     saveSecrets(body.secrets);
   }
@@ -356,10 +413,29 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, HOST, () => {
   console.log(`\n=======================================================`);
   console.log(`  THE DAILY SIGNAL — X Journalism Engine`);
-  console.log(`  Server & API: http://localhost:${PORT}`);
+  console.log(`  Server & API: http://${HOST}:${PORT}`);
   console.log(`  24/7 Scheduler: ${getSchedulerStatus().enabled ? getSchedulerStatus().cronExpression : 'Paused'}`);
   console.log(`=======================================================\n`);
 });
+
+let shuttingDown = false;
+function gracefulShutdown(signal: string): void {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[Server] Received ${signal} — flushing SQLite WAL and shutting down cleanly...`);
+  stopScheduler();
+  server.close(() => {
+    closeDbCleanly();
+    process.exit(0);
+  });
+  setTimeout(() => {
+    closeDbCleanly();
+    process.exit(0);
+  }, 4000).unref();
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));

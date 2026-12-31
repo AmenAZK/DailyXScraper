@@ -136,7 +136,7 @@ export async function runFullPipeline(
       62,
       logs,
     );
-    const windowTweets = getRecentTweets(settings.lookbackHours, false, 400);
+    const windowTweets = getRecentTweets(settings.lookbackHours, false, 600);
     const { selected, filtered, stats } = scoreAndFilterTweets(windowTweets, settings);
 
     for (const t of [...selected, ...filtered]) {
@@ -146,7 +146,7 @@ export async function runFullPipeline(
     emitProgress(
       run.id,
       'filtering',
-      `Cleaned ${stats.inputCount} posts → removed ${stats.spamDropped} spam/bait, ${stats.shortOrReplyDropped} short/replies, collapsed ${stats.duplicatesCollapsed} near-duplicates → ranked top ${stats.selectedCount} posts for Editorial Desk.`,
+      `Cleaned ${stats.inputCount} posts → removed ${stats.spamDropped} spam/bait, ${stats.distractionDropped} holiday/distraction fluff, ${stats.shortOrReplyDropped} short/replies, collapsed ${stats.duplicatesCollapsed} near-duplicates → ranked top ${stats.selectedCount} posts for Editorial Desk.`,
       70,
       logs,
     );
@@ -355,7 +355,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
       logs,
     );
 
-    let windowTweets = getRecentTweets(settings.lookbackHours, false, 350);
+    let windowTweets = getRecentTweets(settings.lookbackHours, false, 600);
     if (windowTweets.length === 0) {
       // Allow testing AI providers on sample tweets if user hasn't scraped yet
       windowTweets = getRecentTweets(72, true, 100);
@@ -372,7 +372,7 @@ export async function rebuildEditionFromStoredTweets(): Promise<{
     emitProgress(
       run.id,
       'filtering',
-      `Cleaned ${stats.inputCount} posts → removed ${stats.spamDropped} spam, ${stats.shortOrReplyDropped} low-context, collapsed ${stats.duplicatesCollapsed} duplicates → top ${stats.selectedCount} ranked.`,
+      `Cleaned ${stats.inputCount} posts → removed ${stats.spamDropped} spam, ${stats.distractionDropped} holiday/distraction, ${stats.shortOrReplyDropped} low-context, collapsed ${stats.duplicatesCollapsed} duplicates → top ${stats.selectedCount} ranked.`,
       42,
       logs,
     );

@@ -106,12 +106,14 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
 
   // Live reactive Apify cost preview based on draft settings
   const liveApifyCost = useMemo(() => {
-    const items = Math.max(100, Number(draft.apifyMaxItems) || 100);
+    const isScweet = (draft.apifyActorId || '').toLowerCase().includes('scweet');
+    const items = Math.max(isScweet ? 100 : 40, Number(draft.apifyMaxItems) || 120);
     const runsPerDay = estimateRunsPerDayClient(draft.scrapeCron);
-    const perRun = 0.006 + items * 0.0003;
+    const perRun = isScweet ? 0.006 + items * 0.0003 : items * 0.00015;
     const daily = perRun * runsPerDay;
     const monthly = daily * 30;
     return {
+      isScweet,
       items,
       runsPerDay,
       perRun,
@@ -119,7 +121,7 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
       monthly,
       fitsFree: monthly <= 5,
     };
-  }, [draft.apifyMaxItems, draft.scrapeCron]);
+  }, [draft.apifyActorId, draft.apifyMaxItems, draft.scrapeCron]);
 
   const handleSave = async () => {
     setSaving(true);
@@ -549,8 +551,8 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                       Following feed
                     </option>
                     <option value="apify">
-                      Apify Cloud (altimis/scweet) — No X login needed, scrapes handles, lists &amp;
-                      AI queries 24/7
+                      Apify Cloud (scrape.badger/twitter-tweets-scraper) — No X login needed, works
+                      on Free Tier ($0.15/1K posts)
                     </option>
                     <option value="both">
                       Hybrid (Both) — Your Playwright Home feed + Apify AI/trending wire
@@ -685,7 +687,7 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                       }}
                     >
                       <strong style={{ fontSize: 13 }}>
-                        Live 24/7 Apify Cost Estimate (altimis/scweet)
+                        Live 24/7 Apify Cost Estimate ({draft.apifyActorId})
                       </strong>
                       <span
                         className={`badge ${liveApifyCost.fitsFree ? 'badge-category' : 'badge-high'}`}
@@ -710,8 +712,9 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                       </div>
                     </div>
                     <div className="field-hint" style={{ marginTop: 8 }}>
-                      Based on verified Scweet pricing: $0.006/start + $0.0003/post ($0.30 per 1,000
-                      posts; minimum 100 items/run). Every 6h × 100 posts = ~$4.32/mo.
+                      {liveApifyCost.isScweet
+                        ? 'Scweet pricing: $0.006/start + $0.0003/post (note: Scweet caps Apify Free Plan at 1,000 lifetime tweets; auto-fallback to ScrapeBadger is built in).'
+                        : 'Verified ScrapeBadger pricing: $0 start fee + $0.00015/post ($0.15 per 1,000 posts, no Free Plan lock). Every 6h × 120 posts = ~$2.16/mo.'}
                     </div>
                   </div>
 
@@ -809,21 +812,36 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                       />
                     </div>
                     <div className="field">
-                      <label>Max Posts Per Run (min 100)</label>
+                      <label>Max Posts Per Run</label>
                       <input
                         type="number"
-                        min={100}
+                        min={40}
                         max={2000}
-                        step={50}
+                        step={20}
                         value={draft.apifyMaxItems}
                         onChange={(e) =>
                           setDraft({
                             ...draft,
-                            apifyMaxItems: Math.max(100, Number(e.target.value) || 100),
+                            apifyMaxItems: Math.max(40, Number(e.target.value) || 120),
                           })
                         }
                       />
                     </div>
+                  </div>
+
+                  <div className="field">
+                    <label>Apify Actor Engine</label>
+                    <select
+                      value={draft.apifyActorId}
+                      onChange={(e) => setDraft({ ...draft, apifyActorId: e.target.value })}
+                    >
+                      <option value="scrape.badger/twitter-tweets-scraper">
+                        scrape.badger/twitter-tweets-scraper (Recommended — $0.15/1K, Free-Tier Safe)
+                      </option>
+                      <option value="altimis/scweet">
+                        altimis/scweet (Paid Apify plans — auto-falls back to ScrapeBadger on free cap)
+                      </option>
+                    </select>
                   </div>
 
                   <div className="field">
@@ -851,9 +869,10 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
                       {(
                         [
-                          ['ai', 'AI Industry & Research'],
-                          ['economics', 'Economics & Markets'],
-                          ['geopolitics', 'Geopolitics & World'],
+                          ['policyLaws', 'Laws, Decrees & Shadow-Dump Policy'],
+                          ['economics', 'Economics, Macro & Market Shocks'],
+                          ['geopolitics', 'Geopolitics & Country Events'],
+                          ['ai', 'AI Industry & Tech Policy'],
                           ['internetCulture', 'Internet Culture & Viral Slop'],
                         ] as const
                       ).map(([key, label]) => (
@@ -868,10 +887,11 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                               setDraft({
                                 ...draft,
                                 beatPresets: {
-                                  ai: draft.beatPresets?.ai ?? true,
+                                  policyLaws: draft.beatPresets?.policyLaws ?? true,
                                   economics: draft.beatPresets?.economics ?? true,
                                   geopolitics: draft.beatPresets?.geopolitics ?? true,
-                                  internetCulture: draft.beatPresets?.internetCulture ?? true,
+                                  ai: draft.beatPresets?.ai ?? true,
+                                  internetCulture: draft.beatPresets?.internetCulture ?? false,
                                   [key]: e.target.checked,
                                 },
                               })
@@ -881,6 +901,27 @@ export const NewsroomPanel: React.FC<NewsroomPanelProps> = ({
                         </label>
                       ))}
                     </div>
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 12.5,
+                        marginTop: 10,
+                        fontWeight: 600,
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draft.filterDistractionNoise ?? true}
+                        onChange={(e) =>
+                          setDraft({ ...draft, filterDistractionNoise: e.target.checked })
+                        }
+                      />
+                      Anti-Distraction / Holiday News-Dump Filter — strip New Year countdowns,
+                      fireworks &amp; fluff while boosting quiet laws, macro shocks &amp; geopolitics
+                    </label>
                   </div>
 
                   {/* FACT-CHECK & RECENCY GATE */}

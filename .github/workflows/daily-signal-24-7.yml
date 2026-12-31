@@ -3,7 +3,7 @@ name: The Daily Signal — 24/7 Cloud Scrape & Publish
 on:
   schedule:
     # Runs automatically every 6 hours in the cloud (00:00, 06:00, 12:00, 18:00 UTC)
-    # 4 runs/day x 100 posts = 400 posts/day (~$4.32/mo inside Apify $5 Free Tier)
+    # 4 runs/day x 120 posts via scrape.badger ($0.15/1K, $0 start) = 480 posts/day (~$2.16/mo inside Apify $5 Free Tier)
     - cron: '0 */6 * * *'
   workflow_dispatch:
     inputs:
@@ -11,9 +11,13 @@ on:
         description: 'Also refresh your X Following list before scraping (costs ~$0.06)'
         type: boolean
         default: false
+      bootstrap_fresh_db:
+        description: 'FIRST-RUN ONLY: Allow creating a fresh empty SQLite DB if remote snapshot is missing'
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -43,31 +47,48 @@ jobs:
       - name: Ensure ffmpeg is available for studio MP3 encoding
         run: which ffmpeg || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
 
-      - name: Restore SQLite archive cache (keeps past daily editions & deduplicated tweets)
-        uses: actions/cache@v4
-        with:
-          path: data/
-          key: daily-signal-db-${{ github.run_id }}
-          restore-keys: |
-            daily-signal-db-
-
       - name: Build journalism app & server
         run: npm run build
 
-      - name: Sync your public X Following list (on first run or when requested)
-        if: ${{ vars.APIFY_MY_HANDLE != '' && (inputs.sync_following == true || hashFiles('data/daily-signal.db') == '') }}
+      - name: Restore durable SQLite DB (fail-closed gate before any API spend)
+        id: restore_db
+        env:
+          DB_STORAGE_BACKEND: ${{ vars.DB_STORAGE_BACKEND || 'auto' }}
+          DB_S3_BUCKET: ${{ vars.DB_S3_BUCKET }}
+          DB_S3_ENDPOINT: ${{ vars.DB_S3_ENDPOINT }}
+          DB_S3_REGION: ${{ vars.DB_S3_REGION }}
+          DB_S3_PREFIX: ${{ vars.DB_S3_PREFIX || 'daily-signal' }}
+          DB_S3_ACCESS_KEY_ID: ${{ secrets.DB_S3_ACCESS_KEY_ID }}
+          DB_S3_SECRET_ACCESS_KEY: ${{ secrets.DB_S3_SECRET_ACCESS_KEY }}
+          DB_RELEASE_TAG: ${{ vars.DB_RELEASE_TAG || 'db-snapshot' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.bootstrap_fresh_db }}" = "true" ]; then
+            node dist-server/server/cli.js db-restore --allow-bootstrap
+          else
+            node dist-server/server/cli.js db-restore
+          fi
+
+      - name: Sync your public X Following list (only on explicit bootstrap or when requested)
+        id: sync_following
+        if: ${{ vars.APIFY_MY_HANDLE != '' && (inputs.sync_following == true || (github.event_name == 'workflow_dispatch' && inputs.bootstrap_fresh_db == true && steps.restore_db.outputs.needs_bootstrap == 'true')) }}
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           APIFY_MY_HANDLE: ${{ vars.APIFY_MY_HANDLE }}
         run: node dist-server/server/cli.js sync-following "${{ vars.APIFY_MY_HANDLE }}"
 
-      - name: Scrape X (100 posts), Clean, Rank, AI Write, Fact-Check & Auto-Export
+      - name: Scrape X (120 posts, Anti-Distraction), Clean, Rank, AI Write, Fact-Check & Auto-Export
+        id: run_pipeline
         env:
           SCRAPER_MODE: apify
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
-          APIFY_MAX_ITEMS: '100'
+          APIFY_ACTOR_ID: ${{ vars.APIFY_ACTOR_ID || 'scrape.badger/twitter-tweets-scraper' }}
+          APIFY_MAX_ITEMS: ${{ vars.APIFY_MAX_ITEMS || '120' }}
           APIFY_MY_HANDLE: ${{ vars.APIFY_MY_HANDLE }}
           APIFY_PERSONAL_ONLY: ${{ vars.APIFY_PERSONAL_ONLY || 'false' }}
+          FILTER_DISTRACTION_NOISE: 'true'
+          BEAT_INTERNET_CULTURE: ${{ vars.BEAT_INTERNET_CULTURE || 'false' }}
+          EDITORIAL_FOCUS: ${{ vars.EDITORIAL_FOCUS || 'Quietly passed laws & Jan 1 effective-date regulations, major country-level economic & political events, bond yields/tariffs/central banks/market shocks, geopolitics & sanctions, and frontier AI industry moves — aggressively filtering out holiday/New Year distraction fluff' }}
           AI_PROVIDER: auto
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-2.5-flash' }}
@@ -91,3 +112,23 @@ jobs:
       - name: Deploy live journalism website to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+      - name: Persist atomic verified SQLite snapshot (runs even if Pages deploy fails)
+        id: persist_db
+        if: ${{ always() && steps.restore_db.outcome == 'success' && (steps.sync_following.outcome == 'success' || steps.run_pipeline.outcome == 'success' || steps.run_pipeline.outcome == 'failure') }}
+        env:
+          DB_STORAGE_BACKEND: ${{ vars.DB_STORAGE_BACKEND || 'auto' }}
+          DB_S3_BUCKET: ${{ vars.DB_S3_BUCKET }}
+          DB_S3_ENDPOINT: ${{ vars.DB_S3_ENDPOINT }}
+          DB_S3_REGION: ${{ vars.DB_S3_REGION }}
+          DB_S3_PREFIX: ${{ vars.DB_S3_PREFIX || 'daily-signal' }}
+          DB_S3_ACCESS_KEY_ID: ${{ secrets.DB_S3_ACCESS_KEY_ID }}
+          DB_S3_SECRET_ACCESS_KEY: ${{ secrets.DB_S3_SECRET_ACCESS_KEY }}
+          DB_RELEASE_TAG: ${{ vars.DB_RELEASE_TAG || 'db-snapshot' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f data/daily-signal.db ]; then
+            node dist-server/server/cli.js db-persist
+          else
+            echo "No data/daily-signal.db present; skipping persist."
+          fi

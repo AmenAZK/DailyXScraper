@@ -81,12 +81,21 @@ async function fetchJsonWithTimeout(
   }
 }
 
+let lastWorkingGeminiModel: string | null = null;
+
+class NonRetryableLlmError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NonRetryableLlmError';
+  }
+}
+
 async function callGeminiOnce(
   req: LlmJsonRequest,
   apiKey: string,
   model: string,
 ): Promise<string> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const bodyObj: Record<string, unknown> = {
     systemInstruction: {
       parts: [{ text: req.systemPrompt }],
@@ -109,13 +118,16 @@ async function callGeminiOnce(
     url,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       body: JSON.stringify(bodyObj),
     },
     75_000,
   );
 
-  const json = (await res.json()) as {
+  const json = (await res.json().catch(() => ({}))) as {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string; thought?: boolean }> };
     }>;
@@ -123,7 +135,11 @@ async function callGeminiOnce(
   };
 
   if (!res.ok || json.error) {
-    throw new Error(`Gemini API error (${model}): ${json.error?.message || res.statusText}`);
+    const message = `Gemini API error (${model}, status=${res.status}): ${json.error?.message || res.statusText}`;
+    if (res.status === 401 || res.status === 403) {
+      throw new NonRetryableLlmError(message);
+    }
+    throw new Error(message);
   }
 
   const text = json.candidates?.[0]?.content?.parts
@@ -140,8 +156,10 @@ async function callGemini(
   apiKey: string,
   model: string,
 ): Promise<{ text: string; usedModel: string }> {
-  // Ordered fallback across active free-tier Gemini Flash models so temporary 503 spikes never derail a 24/7 run
+  // Ordered fallback across active free-tier Gemini Flash models; remember the last working model
+  // so subsequent batch calls in the same run succeed immediately without repeating failed attempts.
   const fallbacks = [
+    ...(lastWorkingGeminiModel ? [lastWorkingGeminiModel] : []),
     model,
     'gemini-3.5-flash-lite',
     'gemini-3.8-flash',
@@ -156,10 +174,14 @@ async function callGemini(
     const candidate = attempts[i];
     try {
       const text = await callGeminiOnce(req, apiKey, candidate);
+      lastWorkingGeminiModel = candidate;
       return { text, usedModel: candidate };
     } catch (err) {
+      if (err instanceof NonRetryableLlmError) {
+        throw err;
+      }
       lastErr = err;
-      await new Promise((r) => setTimeout(r, 1200 + i * 800));
+      await new Promise((r) => setTimeout(r, 1000 + i * 600));
     }
   }
 
@@ -258,20 +280,24 @@ async function callOllama(
   model: string,
 ): Promise<string> {
   const cleanBase = baseUrl.replace(/\/+$/, '');
-  const res = await fetch(`${cleanBase}/api/chat`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      stream: false,
-      format: 'json',
-      options: { temperature: 0.35 },
-      messages: [
-        { role: 'system', content: req.systemPrompt },
-        { role: 'user', content: req.userPrompt },
-      ],
-    }),
-  });
+  const res = await fetchJsonWithTimeout(
+    `${cleanBase}/api/chat`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        stream: false,
+        format: 'json',
+        options: { temperature: 0.35 },
+        messages: [
+          { role: 'system', content: req.systemPrompt },
+          { role: 'user', content: req.userPrompt },
+        ],
+      }),
+    },
+    120_000,
+  );
 
   if (!res.ok) {
     throw new Error(`Ollama error (${res.status}): ${await res.text()}`);

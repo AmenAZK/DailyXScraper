@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownWideNarrow,
   ArrowRight,
@@ -172,15 +172,20 @@ export default function App() {
     void loadAll();
   }, [loadAll]);
 
-  // Deep-link support: ?story=<slug>&focus=1 opens that exact story immediately
+  // Deep-link support: ?story=<slug>&focus=1 opens that exact story once on initial load
+  const deepLinkHandledRef = useRef(false);
   useEffect(() => {
-    if (!currentEdition) return;
+    if (!currentEdition || deepLinkHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
     const storySlug = params.get('story');
-    if (!storySlug) return;
+    if (!storySlug) {
+      deepLinkHandledRef.current = true;
+      return;
+    }
     const all = [...currentEdition.stories, ...(currentEdition.rejectedStories || [])];
     const match = all.find((s) => s.slug === storySlug || s.id === storySlug);
     if (match) {
+      deepLinkHandledRef.current = true;
       setOpenInFocusMode(params.get('focus') === '1');
       setSelectedStoryId(match.id);
     }
@@ -586,8 +591,22 @@ export default function App() {
           <RawWireView
             lang={lang}
             onSelectStoryById={(storyId) => {
-              const found = stories.find((s) => s.id === storyId);
-              if (found) void handleOpenStory(found);
+              const found =
+                stories.find((s) => s.id === storyId) ||
+                rejectedStories.find((s) => s.id === storyId);
+              if (found) {
+                void handleOpenStory(found);
+                return;
+              }
+              const bundle = getStaticBundleInfo();
+              const archiveMatch = bundle?.editions
+                .flatMap((e) => [...e.stories, ...(e.rejectedStories || [])])
+                .find((s) => s.id === storyId);
+              if (archiveMatch) {
+                void handleSelectEditionDate(archiveMatch.editionDate).then(() => {
+                  setSelectedStoryId(archiveMatch.id);
+                });
+              }
             }}
           />
         ) : activeView.kind === 'blocked' ? (

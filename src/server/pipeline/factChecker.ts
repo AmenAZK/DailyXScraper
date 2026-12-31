@@ -43,8 +43,25 @@ const PRIMARY_OFFICIAL_HANDLES = new Set([
   'ft',
   'wsj',
   'business',
+  'bloomberg',
   'ap',
   'bbcbreaking',
+  'politico',
+  'politicoeurope',
+  'axios',
+  'economist',
+  'deitaone',
+  'firstsquawk',
+  'livesquawk',
+  'kobeissiletter',
+  'unusual_whales',
+  'zerohedge',
+  'faytuks',
+  'osinttechnical',
+  'conflicts',
+  'spectatorindex',
+  'disclosetv',
+  'polymarket',
   'sama',
   'karpathy',
   'ylecun',
@@ -52,10 +69,11 @@ const PRIMARY_OFFICIAL_HANDLES = new Set([
   'drjimfan',
   'nicktimiraos',
   'ianbremmer',
+  'elerianm',
 ]);
 
 const PRIMARY_TRUSTED_DOMAINS =
-  /openai\.com|anthropic\.com|deepmind\.google|blog\.google|ai\.meta\.com|huggingface\.co|github\.com|arxiv\.org|nvidia\.com|reuters\.com|bloomberg\.com|ft\.com|wsj\.com|cnbc\.com|techcrunch\.com|theverge\.com|wired\.com|theinformation\.com|apnews\.com|bbc\.com|bbc\.co\.uk|sec\.gov|federalreserve\.gov|dexerto\.com/i;
+  /openai\.com|anthropic\.com|deepmind\.google|blog\.google|ai\.meta\.com|huggingface\.co|github\.com|arxiv\.org|nvidia\.com|reuters\.com|bloomberg\.com|ft\.com|wsj\.com|cnbc\.com|barrons\.com|economist\.com|politico\.com|politico\.eu|axios\.com|techcrunch\.com|theverge\.com|wired\.com|theinformation\.com|apnews\.com|bbc\.com|bbc\.co\.uk|sec\.gov|federalreserve\.gov|congress\.gov|federalregister\.gov|whitehouse\.gov|treasury\.gov|europa\.eu|ecb\.europa\.eu|imf\.org|bis\.org|dexerto\.com/i;
 
 const FETCH_HEADERS = {
   'User-Agent':
@@ -99,7 +117,18 @@ export function extractClaimTokens(text: string): string[] {
 export function buildReverseSearchQuery(story: Story): string {
   const baseText = `${story.headline} ${story.tags.slice(0, 2).join(' ')}`;
   const tokens = extractClaimTokens(baseText);
-  return tokens.slice(0, 7).join(' ').trim() || stripEmojisAndNoise(story.headline).slice(0, 70);
+  return tokens.slice(0, 6).join(' ').trim() || stripEmojisAndNoise(story.headline).slice(0, 70);
+}
+
+function buildFallbackSubQuery(story: Story): string | null {
+  const subParts = story.headline
+    .split(/[:;—–]|,\s+/)
+    .map((p) => p.trim())
+    .filter((p) => p.length >= 16);
+  const candidate = subParts.length > 1 ? subParts[subParts.length - 1] : story.keyPoints[0] || '';
+  if (!candidate) return null;
+  const tokens = extractClaimTokens(candidate).slice(0, 5);
+  return tokens.length >= 3 ? tokens.join(' ') : null;
 }
 
 function parseRssItems(
@@ -300,15 +329,40 @@ async function gatherStoryEvidence(
   ]);
 
   const primarySources = primaryResults.filter((x): x is VerificationSource => Boolean(x));
-  const combinedNews = deduplicateSources([...gRecent, ...bingHits, ...gAll]);
+  let combinedNews = deduplicateSources([...gRecent, ...bingHits, ...gAll]);
+  let activeTokens = queryTokens;
 
-  // Require real token overlap (>= 2 matching claim words or >= 38% overlap) so unrelated noise is ignored
-  const matchedNews = combinedNews.filter((hit) => {
+  // Require real token overlap (>= 2 matching claim words or >= 34% overlap) so unrelated noise is ignored
+  let matchedNews = combinedNews.filter((hit) => {
     const titleLower = hit.title.toLowerCase();
-    const matchedCount = queryTokens.filter((t) => titleLower.includes(t.toLowerCase())).length;
-    const ratio = scoreHitRelevance(hit, queryTokens);
+    const matchedCount = activeTokens.filter((t) => titleLower.includes(t.toLowerCase())).length;
+    const ratio = scoreHitRelevance(hit, activeTokens);
     return matchedCount >= 2 && ratio >= 0.34;
   });
+
+  // Fallback sub-query for compound headlines (e.g. "Jan 1 Laws: <specific law>") if full headline was too narrow
+  if (matchedNews.length === 0) {
+    const subQuery = buildFallbackSubQuery(story);
+    if (subQuery && subQuery.toLowerCase() !== query.toLowerCase()) {
+      const subTokens = extractClaimTokens(subQuery);
+      const [subG, subBing] = await Promise.all([
+        searchGoogleNews(subQuery, true),
+        searchBingNews(subQuery),
+      ]);
+      const subCombined = deduplicateSources([...subG, ...subBing]);
+      const subMatched = subCombined.filter((hit) => {
+        const titleLower = hit.title.toLowerCase();
+        const matchedCount = subTokens.filter((t) => titleLower.includes(t.toLowerCase())).length;
+        const ratio = scoreHitRelevance(hit, subTokens);
+        return matchedCount >= 2 && ratio >= 0.38;
+      });
+      if (subMatched.length > 0) {
+        combinedNews = subCombined;
+        matchedNews = subMatched;
+        activeTokens = subTokens;
+      }
+    }
+  }
 
   const recentMatches = matchedNews.filter((h) => h.ageDays !== null && h.ageDays <= 7);
   const oldMatches = matchedNews.filter((h) => h.ageDays !== null && h.ageDays > 14);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StaticBundle } from '../shared/types.js';
 import { PROJECT_ROOT } from './config.js';
-import { AUDIO_DIR } from './ai/narrator.js';
+import { AUDIO_DIR, pruneOrphanedAudioFiles } from './ai/narrator.js';
 import {
   getAllEditionsWithStories,
   getAllRecentTweetsForWire,
@@ -60,23 +60,44 @@ export function exportStaticWebsite(): {
     }
   }
 
+  const copiedAudio = new Set<string>();
   if (referencedAudio.size > 0 && fs.existsSync(AUDIO_DIR)) {
     const outAudioDir = path.join(outDir, 'audio');
     fs.mkdirSync(outAudioDir, { recursive: true });
     for (const fileName of referencedAudio) {
       const srcFile = path.join(AUDIO_DIR, fileName);
-      if (fs.existsSync(srcFile)) {
+      if (fs.existsSync(srcFile) && fs.statSync(srcFile).size > 0) {
         fs.copyFileSync(srcFile, path.join(outAudioDir, fileName));
+        copiedAudio.add(fileName);
       }
     }
   }
+
+  // Strip dangling audioUrl references that don't exist in dist-static/audio/ to prevent 404s
+  const cleanAudioUrl = (url: string | undefined): string | undefined => {
+    if (!url) return undefined;
+    return copiedAudio.has(path.basename(url)) ? url : undefined;
+  };
+  const sanitizedEditions = editions.map((ed) => ({
+    ...ed,
+    audioUrlEn: cleanAudioUrl(ed.audioUrlEn),
+    audioUrlFr: cleanAudioUrl(ed.audioUrlFr),
+    stories: ed.stories.map((s) => ({
+      ...s,
+      audioUrlEn: cleanAudioUrl(s.audioUrlEn),
+      audioUrlFr: cleanAudioUrl(s.audioUrlFr),
+    })),
+  }));
+
+  // Keep data/audio/ tidy by pruning orphaned audio files not used by the latest 3 editions
+  pruneOrphanedAudioFiles(referencedAudio);
 
   const bundle: StaticBundle = {
     exportedAt: new Date().toISOString(),
     publicationName: settings.publicationName,
     publicationTagline: settings.publicationTagline,
     categories: settings.categories,
-    editions,
+    editions: sanitizedEditions,
     tweets,
   };
 

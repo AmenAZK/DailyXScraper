@@ -22,6 +22,10 @@ export function detectInitialLanguage(): Language {
 }
 
 const CATEGORY_FR: Record<string, { name: string; description: string }> = {
+  'Law, Policy & Regulation': {
+    name: 'Lois, Politique & Régulation',
+    description: 'Lois adoptées discrètement, décrets, fiscalité, régulation & décisions de justice',
+  },
   'AI Industry': {
     name: 'Industrie IA',
     description: 'Modèles frontières, laboratoires IA, agents autonomes, puces & infrastructures',

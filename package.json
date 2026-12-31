@@ -15,7 +15,12 @@
     "scrape": "tsx src/server/cli.ts run",
     "rebuild": "tsx src/server/cli.ts rebuild",
     "export": "vite build && tsx src/server/cli.ts export",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+    "db:snapshot": "tsx src/server/cli.ts snapshot",
+    "db:verify": "tsx src/server/cli.ts verify-db",
+    "db:restore": "tsx src/server/cli.ts db-restore",
+    "db:persist": "tsx src/server/cli.ts db-persist",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "test": "node scripts/verify-durability.mjs"
   },
   "dependencies": {
     "cors": "^2.8.5",

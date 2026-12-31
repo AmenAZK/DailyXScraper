@@ -29,9 +29,10 @@ export interface VerificationSource {
 }
 
 export interface BeatPresets {
-  ai: boolean;
+  policyLaws: boolean;
   economics: boolean;
   geopolitics: boolean;
+  ai: boolean;
   internetCulture: boolean;
 }
 
@@ -44,9 +45,27 @@ export interface CategoryDefinition {
 
 export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
   {
+    id: 'Law, Policy & Regulation',
+    name: 'Law, Policy & Regulation',
+    description: 'Quietly passed laws, Jan 1 effective-date bills, executive decrees, taxes, regulation & court rulings',
+    accent: '#991b1b',
+  },
+  {
+    id: 'Economics & Markets',
+    name: 'Economics & Markets',
+    description: 'Macroeconomics, bond yields, central banks, tariffs, equities, currencies, commodities & funding',
+    accent: '#b45309',
+  },
+  {
+    id: 'Geopolitics & World',
+    name: 'Geopolitics & World',
+    description: 'Country-level political shifts, conflicts, sanctions, diplomacy, OSINT, elections & energy',
+    accent: '#0369a1',
+  },
+  {
     id: 'AI Industry',
     name: 'AI Industry',
-    description: 'Frontier models, AI labs, autonomous agents, chips & infrastructure',
+    description: 'Frontier models, AI labs, autonomous agents, chips, export controls & infrastructure',
     accent: '#1d4ed8',
   },
   {
@@ -54,24 +73,6 @@ export const DEFAULT_CATEGORIES: CategoryDefinition[] = [
     name: 'Research & Engineering',
     description: 'Papers, open-weight releases, benchmarks, coding & systems',
     accent: '#0f766e',
-  },
-  {
-    id: 'Economics & Markets',
-    name: 'Economics & Markets',
-    description: 'Macroeconomics, Fed, equities, funding rounds, startups & business',
-    accent: '#b45309',
-  },
-  {
-    id: 'Geopolitics & World',
-    name: 'Geopolitics & World',
-    description: 'Global affairs, conflicts, diplomacy, OSINT, policy & energy',
-    accent: '#0369a1',
-  },
-  {
-    id: 'Internet Culture & Viral',
-    name: 'Internet Culture & Viral',
-    description: 'Trending online drama, streamers, viral English personalities & internet culture',
-    accent: '#7c3aed',
   },
 ];
 
@@ -265,6 +266,7 @@ export interface BotSettings {
   apifyUrls: string[];
   apifySearchTerms: string[];
   beatPresets: BeatPresets;
+  filterDistractionNoise: boolean;
   enableFactCheckGate: boolean;
   strictFactCheck: boolean;
   schedulerEnabled: boolean;

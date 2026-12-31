@@ -169,9 +169,9 @@ STRICT REPORTING & ANALYTICAL RULES:
 2. DETAILED BODY ("bodyParagraphs"): Write 5 to 6 rich, cohesive, well-paced journalism paragraphs per story covering:
    - Paragraph 1: Sharp lede detailing exactly what happened and who is involved.
    - Paragraph 2: Technical / financial / geopolitical mechanics explained clearly so any smart reader grasps how it works.
-   - Paragraph 3: Historical context & root causes — why this broke now.
-   - Paragraph 4: Competitive dynamics — who wins, who loses, and how rivals will respond.
-   - Paragraph 5-6: Second-order ripple effects across adjacent markets, regulation, or builders, plus what happens next.
+   - Paragraph 3: Historical context, root causes, and timing — why this broke now (explicitly note if a law, decree, or policy move is taking effect on a holiday/Jan 1 calendar boundary or being pushed under holiday news-dump cover, or if thin year-end market liquidity is amplifying yield/FX/commodity moves).
+   - Paragraph 4: Competitive, political, or sovereign dynamics — who wins, who loses, and how rival countries, regulators, or firms will respond.
+   - Paragraph 5-6: Second-order ripple effects across adjacent markets, legislation, consumers, or builders, plus concrete dates/triggers to watch next.
 3. PLAIN-ENGLISH EXPLAINER & CAUSAL SCHEMATIC ("explainer"):
    - "simpleExplanation": 2-3 crystal-clear zero-jargon sentences giving complete context.
    - "analogy": 1 vivid, unforgettable everyday analogy.

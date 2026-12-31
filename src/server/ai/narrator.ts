@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -9,6 +10,31 @@ import { LogFn } from '../scrapers/playwrightScraper.js';
 const execFileAsync = promisify(execFile);
 
 export const AUDIO_DIR = path.join(DATA_DIR, 'audio');
+
+let lastWorkingTtsModel: string | null = null;
+
+class NonRetryableTtsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'NonRetryableTtsError';
+  }
+}
+
+export function pruneOrphanedAudioFiles(activeFileNames: Set<string>): number {
+  if (!fs.existsSync(AUDIO_DIR)) return 0;
+  let removed = 0;
+  for (const entry of fs.readdirSync(AUDIO_DIR)) {
+    if (entry.endsWith('.tmp.wav') || entry.endsWith('.tmp.mp3') || !activeFileNames.has(entry)) {
+      try {
+        fs.unlinkSync(path.join(AUDIO_DIR, entry));
+        removed += 1;
+      } catch {
+        // Ignore locked/missing files
+      }
+    }
+  }
+  return removed;
+}
 
 function ensureAudioDir(): void {
   ensureDataDir();
@@ -202,7 +228,7 @@ async function callGeminiTtsOnce(
   apiKey: string,
   model: string,
 ): Promise<TtsAudioPayload> {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const voiceName = lang === 'fr' ? 'Aoede' : 'Charon';
   const direction =
@@ -216,7 +242,10 @@ async function callGeminiTtsOnce(
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
       signal: controller.signal,
       body: JSON.stringify({
         contents: [
@@ -238,7 +267,7 @@ async function callGeminiTtsOnce(
       }),
     });
 
-    const json = (await res.json()) as {
+    const json = (await res.json().catch(() => ({}))) as {
       candidates?: Array<{
         content?: {
           parts?: Array<{ inlineData?: { mimeType?: string; data?: string } }>;
@@ -248,7 +277,11 @@ async function callGeminiTtsOnce(
     };
 
     if (!res.ok || json.error) {
-      throw new Error(`Gemini TTS error (${model}): ${json.error?.message || res.statusText}`);
+      const msg = `Gemini TTS error (${model}, status=${res.status}): ${json.error?.message || res.statusText}`;
+      if (res.status === 401 || res.status === 403) {
+        throw new NonRetryableTtsError(msg);
+      }
+      throw new Error(msg);
     }
 
     const inline = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)
@@ -272,19 +305,27 @@ async function generateStudioTts(
   lang: 'en' | 'fr',
   apiKey: string,
 ): Promise<TtsAudioPayload> {
-  const models = [
-    'gemini-3.8-flash-tts',
-    'gemini-3.8-flash-lite-tts',
-    'gemini-2.5-flash-preview-tts',
-  ];
+  const models = Array.from(
+    new Set([
+      ...(lastWorkingTtsModel ? [lastWorkingTtsModel] : []),
+      'gemini-3.8-flash-tts',
+      'gemini-3.8-flash-lite-tts',
+      'gemini-2.5-flash-preview-tts',
+    ]),
+  );
   let lastErr: unknown = null;
 
   for (let i = 0; i < models.length; i++) {
     try {
-      return await callGeminiTtsOnce(script, lang, apiKey, models[i]);
+      const payload = await callGeminiTtsOnce(script, lang, apiKey, models[i]);
+      lastWorkingTtsModel = models[i];
+      return payload;
     } catch (err) {
+      if (err instanceof NonRetryableTtsError) {
+        throw err;
+      }
       lastErr = err;
-      await new Promise((r) => setTimeout(r, 1500 + i * 1000));
+      await new Promise((r) => setTimeout(r, 1200 + i * 800));
     }
   }
 
@@ -334,8 +375,22 @@ function extractRawPcm24k(payload: TtsAudioPayload): Buffer {
   return buf;
 }
 
+function detectSampleRate(payload: TtsAudioPayload): number {
+  const rateMatch = payload.mimeType.match(/rate=(\d+)/i);
+  if (rateMatch) {
+    const parsed = Number(rateMatch[1]);
+    if (parsed >= 8000 && parsed <= 96000) return parsed;
+  }
+  const buf = payload.buffer;
+  if (buf.length > 28 && buf.toString('ascii', 0, 4) === 'RIFF') {
+    const wavRate = buf.readUInt32LE(24);
+    if (wavRate >= 8000 && wavRate <= 96000) return wavRate;
+  }
+  return 24000;
+}
+
 /**
- * Stitches multiple chapter audio payloads seamlessly with a 0.6s studio chapter pause,
+ * Stitches multiple chapter audio payloads seamlessly with a 0.65s studio chapter pause,
  * calculates exact chapter start timestamps, and encodes into broadcast-quality 64kbps MP3!
  */
 async function stitchChaptersToMp3(
@@ -344,7 +399,7 @@ async function stitchChaptersToMp3(
 ): Promise<{ fileName: string; durationSec: number; chapters: AudioChapter[] }> {
   ensureAudioDir();
 
-  const SAMPLE_RATE = 24000;
+  const SAMPLE_RATE = chapterPayloads[0] ? detectSampleRate(chapterPayloads[0].payload) : 24000;
   const BYTES_PER_SEC = SAMPLE_RATE * 2; // 16-bit mono
   const PAUSE_SEC = 0.65;
   const silenceGap = Buffer.alloc(Math.round(BYTES_PER_SEC * PAUSE_SEC));
@@ -374,7 +429,8 @@ async function stitchChaptersToMp3(
   const combinedWav = wrapPcmAsWav(combinedPcm, SAMPLE_RATE, 1, 16);
   const durationSec = Math.max(1, Math.round(combinedPcm.length / BYTES_PER_SEC));
 
-  const tmpWavPath = path.join(AUDIO_DIR, `${outputBaseName}.tmp.wav`);
+  const tmpWavPath = path.join(AUDIO_DIR, `${outputBaseName}.${process.pid}.tmp.wav`);
+  const tmpMp3Path = path.join(AUDIO_DIR, `${outputBaseName}.${process.pid}.tmp.mp3`);
   const mp3FileName = `${outputBaseName}.mp3`;
   const mp3Path = path.join(AUDIO_DIR, mp3FileName);
 
@@ -395,13 +451,21 @@ async function stitchChaptersToMp3(
         '24000',
         '-b:a',
         '64k',
-        mp3Path,
+        tmpMp3Path,
       ],
       { timeout: 60_000 },
     );
-    fs.unlinkSync(tmpWavPath);
+    fs.renameSync(tmpMp3Path, mp3Path);
+    if (fs.existsSync(tmpWavPath)) fs.unlinkSync(tmpWavPath);
     return { fileName: mp3FileName, durationSec, chapters };
   } catch {
+    if (fs.existsSync(tmpMp3Path)) {
+      try {
+        fs.unlinkSync(tmpMp3Path);
+      } catch {
+        // Ignore
+      }
+    }
     const wavFileName = `${outputBaseName}.wav`;
     const wavPath = path.join(AUDIO_DIR, wavFileName);
     fs.renameSync(tmpWavPath, wavPath);
@@ -461,8 +525,14 @@ export async function generateEditionAudiobooks(
     const story = updatedStories[i];
     for (const lang of ['en', 'fr'] as const) {
       if (lang === 'fr' && !story.translations?.fr?.headline) continue;
-      const safeId = story.id.replace(/[^a-zA-Z0-9_-]/g, '');
-      const baseName = `${safeId}-full-${lang}`;
+      const spokenChapters = buildStoryChapters(story, lang);
+      const contentHash = crypto
+        .createHash('sha1')
+        .update(spokenChapters.map((c) => c.script).join('\n'))
+        .digest('hex')
+        .slice(0, 8);
+      const safeId = story.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+      const baseName = `${safeId}-${contentHash}-full-${lang}`;
       const existingMp3 = path.join(AUDIO_DIR, `${baseName}.mp3`);
 
       if (
@@ -476,7 +546,6 @@ export async function generateEditionAudiobooks(
       }
 
       try {
-        const spokenChapters = buildStoryChapters(story, lang);
         log(
           `Narrating full uncut audiobook #${story.readingRank}/${MAX_AUDIO_STORIES} (${lang.toUpperCase()}, ${spokenChapters.length} chapters)...`,
         );

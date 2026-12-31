@@ -228,22 +228,26 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     onEndedRef.current = cb;
   }, []);
 
+  const speedRef = useRef<number>(speed);
+  speedRef.current = speed;
+
   // Trigger audio playback when track.src changes
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !track?.src) return;
-    el.playbackRate = speed;
+    el.playbackRate = speedRef.current;
     el.volume = 1;
 
+    let applySeek: (() => void) | null = null;
     if (autoPlayOnLoadRef.current) {
       autoPlayOnLoadRef.current = false;
       el.load();
       if (pendingSeekRef.current && pendingSeekRef.current > 0) {
         const target = pendingSeekRef.current;
-        const applySeek = () => {
+        applySeek = () => {
           el.currentTime = target;
           setCurrentTime(target);
-          el.removeEventListener('loadedmetadata', applySeek);
+          if (applySeek) el.removeEventListener('loadedmetadata', applySeek);
         };
         el.addEventListener('loadedmetadata', applySeek);
       }
@@ -258,7 +262,13 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setBuffering(false);
         });
     }
-  }, [track?.src, speed]);
+
+    return () => {
+      if (applySeek) {
+        el.removeEventListener('loadedmetadata', applySeek);
+      }
+    };
+  }, [track?.src]);
 
   // Keep playbackRate synced at all times
   useEffect(() => {
@@ -268,8 +278,9 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [speed]);
 
   // Sleep timer countdown with gentle 3-second studio fade-out
+  const sleepTimerActive = sleepRemainingSec !== null;
   useEffect(() => {
-    if (!playing || sleepRemainingSec === null) return;
+    if (!playing || !sleepTimerActive) return;
     const timer = window.setInterval(() => {
       setSleepRemainingSec((prev) => {
         if (prev === null) return null;
@@ -289,7 +300,7 @@ export const AudioProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [playing, sleepRemainingSec !== null]);
+  }, [playing, sleepTimerActive]);
 
   // Active chapter calculation
   const activeChapterIndex = useMemo(() => {

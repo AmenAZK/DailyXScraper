@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   AudioChapter,
@@ -16,19 +18,39 @@ import {
 } from '../shared/types.js';
 import {
   DB_PATH,
+  DB_SNAPSHOT_PATH,
   RuntimeSecrets,
   ensureDataDir,
+  getCiEnvSettingsOverrides,
   getDefaultSettings,
   getEnvSecrets,
 } from './config.js';
 
 let dbInstance: DatabaseSync | null = null;
 
+function runInTransaction<T>(db: DatabaseSync, fn: () => T): T {
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    const result = fn();
+    db.exec('COMMIT;');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK;');
+    } catch {
+      // Ignore rollback errors if connection is already broken
+    }
+    throw err;
+  }
+}
+
 export function getDb(): DatabaseSync {
   if (dbInstance) return dbInstance;
   ensureDataDir();
   const db = new DatabaseSync(DB_PATH);
+  db.exec('PRAGMA busy_timeout = 5000;');
   db.exec('PRAGMA journal_mode = WAL;');
+  db.exec('PRAGMA synchronous = NORMAL;');
   db.exec('PRAGMA foreign_keys = ON;');
   initializeSchema(db);
   dbInstance = db;
@@ -48,6 +70,214 @@ export function closeDbCleanly(): void {
     // Ignore
   }
   dbInstance = null;
+}
+
+const SECRET_TOKEN_RE = /(apify_api_[A-Za-z0-9]{10,}|AIza[0-9A-Za-z\-_]{20,}|sk-ant-[A-Za-z0-9\-_]{15,}|sk-proj-[A-Za-z0-9\-_]{15,})/;
+
+export interface DbIntegrityResult {
+  ok: boolean;
+  dbPath: string;
+  sizeBytes: number;
+  integrityOutput: string;
+  editionCount: number;
+  storyCount: number;
+  tweetCount: number;
+  hasRuntimeSecrets: boolean;
+  error?: string;
+}
+
+/**
+ * Verifies a SQLite database file opens cleanly, passes `PRAGMA integrity_check`,
+ * and contains the expected schema tables.
+ */
+export function verifyDatabaseIntegrity(dbPath = DB_PATH): DbIntegrityResult {
+  if (!fs.existsSync(dbPath)) {
+    return {
+      ok: false,
+      dbPath,
+      sizeBytes: 0,
+      integrityOutput: 'missing',
+      editionCount: 0,
+      storyCount: 0,
+      tweetCount: 0,
+      hasRuntimeSecrets: false,
+      error: `Database file does not exist: ${dbPath}`,
+    };
+  }
+
+  const stat = fs.statSync(dbPath);
+  if (stat.size === 0) {
+    return {
+      ok: false,
+      dbPath,
+      sizeBytes: 0,
+      integrityOutput: 'empty',
+      editionCount: 0,
+      storyCount: 0,
+      tweetCount: 0,
+      hasRuntimeSecrets: false,
+      error: `Database file is 0 bytes: ${dbPath}`,
+    };
+  }
+
+  let checkDb: DatabaseSync | null = null;
+  try {
+    checkDb = new DatabaseSync(dbPath, { readOnly: true });
+    checkDb.exec('PRAGMA busy_timeout = 5000;');
+    const rows = checkDb.prepare('PRAGMA integrity_check;').all() as Array<{
+      integrity_check?: string;
+    }>;
+    const messages = rows.map((r) => String(r.integrity_check || '')).filter(Boolean);
+    const integrityOutput = messages.join('; ') || 'unknown';
+    if (messages.length !== 1 || messages[0].toLowerCase() !== 'ok') {
+      return {
+        ok: false,
+        dbPath,
+        sizeBytes: stat.size,
+        integrityOutput,
+        editionCount: 0,
+        storyCount: 0,
+        tweetCount: 0,
+        hasRuntimeSecrets: false,
+        error: `PRAGMA integrity_check failed: ${integrityOutput}`,
+      };
+    }
+
+    const tables = checkDb
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as Array<{ name: string }>;
+    const tableSet = new Set(tables.map((t) => t.name));
+    const required = ['settings', 'tweets', 'editions', 'stories', 'scrape_runs'];
+    const missing = required.filter((t) => !tableSet.has(t));
+    if (missing.length > 0) {
+      return {
+        ok: false,
+        dbPath,
+        sizeBytes: stat.size,
+        integrityOutput,
+        editionCount: 0,
+        storyCount: 0,
+        tweetCount: 0,
+        hasRuntimeSecrets: false,
+        error: `Missing required tables: ${missing.join(', ')}`,
+      };
+    }
+
+    const ed = checkDb.prepare('SELECT COUNT(*) as c FROM editions').get() as { c: number };
+    const st = checkDb.prepare('SELECT COUNT(*) as c FROM stories').get() as { c: number };
+    const tw = checkDb.prepare('SELECT COUNT(*) as c FROM tweets').get() as { c: number };
+    const sec = checkDb
+      .prepare("SELECT COUNT(*) as c FROM settings WHERE key = 'runtime_secrets'")
+      .get() as { c: number };
+
+    return {
+      ok: true,
+      dbPath,
+      sizeBytes: stat.size,
+      integrityOutput: 'ok',
+      editionCount: Number(ed.c || 0),
+      storyCount: Number(st.c || 0),
+      tweetCount: Number(tw.c || 0),
+      hasRuntimeSecrets: Number(sec.c || 0) > 0,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      dbPath,
+      sizeBytes: stat.size,
+      integrityOutput: 'error',
+      editionCount: 0,
+      storyCount: 0,
+      tweetCount: 0,
+      hasRuntimeSecrets: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    try {
+      checkDb?.close();
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+/**
+ * Produces an atomic, self-contained SQLite snapshot using `VACUUM INTO` (no -wal/-shm dependency),
+ * physically scrubs `runtime_secrets` (and re-VACUUMs freed pages), verifies zero leaked tokens,
+ * and asserts `PRAGMA integrity_check === 'ok'`.
+ */
+export function createVerifiedSnapshot(outputPath = DB_SNAPSHOT_PATH): DbIntegrityResult {
+  const db = getDb();
+  const resolvedOut = path.resolve(outputPath);
+  const outDir = path.dirname(resolvedOut);
+  fs.mkdirSync(outDir, { recursive: true });
+
+  const tmpPath = `${resolvedOut}.${process.pid}.${Date.now()}.tmp`;
+  if (fs.existsSync(tmpPath)) {
+    fs.unlinkSync(tmpPath);
+  }
+
+  try {
+    // 1. Flush WAL and create atomic self-contained single-file snapshot
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    const escapedPath = tmpPath.replace(/'/g, "''");
+    db.exec(`VACUUM INTO '${escapedPath}';`);
+
+    // 2. Scrub any persisted runtime_secrets from the snapshot copy and overwrite freed pages via VACUUM
+    const snapDb = new DatabaseSync(tmpPath);
+    try {
+      snapDb.exec('PRAGMA journal_mode = DELETE;');
+      snapDb.exec('PRAGMA secure_delete = ON;');
+      snapDb.prepare("DELETE FROM settings WHERE key = 'runtime_secrets'").run();
+
+      // Verify zero secret tokens remain anywhere in settings
+      const settingRows = snapDb.prepare('SELECT key, value FROM settings').all() as Array<{
+        key: string;
+        value: string;
+      }>;
+      for (const row of settingRows) {
+        if (row.key === 'runtime_secrets') {
+          throw new Error('Refusing to emit snapshot: runtime_secrets row still present.');
+        }
+        if (SECRET_TOKEN_RE.test(row.value)) {
+          throw new Error(
+            `Refusing to emit snapshot: detected secret token pattern in settings.${row.key}.`,
+          );
+        }
+      }
+
+      snapDb.exec('VACUUM;');
+    } finally {
+      snapDb.close();
+    }
+
+    // Remove any auxiliary journal files if created
+    for (const suffix of ['-wal', '-shm', '-journal']) {
+      const aux = `${tmpPath}${suffix}`;
+      if (fs.existsSync(aux)) fs.unlinkSync(aux);
+    }
+
+    // 3. Verify integrity of the final snapshot before moving into place
+    const report = verifyDatabaseIntegrity(tmpPath);
+    if (!report.ok) {
+      throw new Error(`Snapshot integrity verification failed: ${report.error || report.integrityOutput}`);
+    }
+    if (report.hasRuntimeSecrets) {
+      throw new Error('Refusing to emit snapshot: runtime_secrets detected after scrubbing.');
+    }
+
+    fs.renameSync(tmpPath, resolvedOut);
+    return { ...report, dbPath: resolvedOut };
+  } catch (err) {
+    if (fs.existsSync(tmpPath)) {
+      try {
+        fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup error
+      }
+    }
+    throw err;
+  }
 }
 
 function initializeSchema(db: DatabaseSync): void {
@@ -259,21 +489,37 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 export function loadSettings(): BotSettings {
   const db = getDb();
   const defaults = getDefaultSettings();
+  const ciOverrides = getCiEnvSettingsOverrides();
   const row = db
     .prepare('SELECT value FROM settings WHERE key = ?')
     .get('bot_settings') as { value?: string } | undefined;
 
   if (!row?.value) {
-    return defaults;
+    return { ...defaults, ...ciOverrides };
   }
   const saved = safeJsonParse<Partial<BotSettings>>(row.value, {});
+  const mergedCategories =
+    Array.isArray(saved.categories) && saved.categories.length > 0
+      ? (() => {
+          const hasLawCategory = saved.categories.some(
+            (c) => c.name.toLowerCase() === 'law, policy & regulation',
+          );
+          if (hasLawCategory) return saved.categories;
+          const lawCat = defaults.categories.find((c) => c.id === 'Law, Policy & Regulation');
+          return lawCat ? [lawCat, ...saved.categories] : saved.categories;
+        })()
+      : defaults.categories;
+
   return {
     ...defaults,
     ...saved,
-    categories:
-      Array.isArray(saved.categories) && saved.categories.length > 0
-        ? saved.categories
-        : defaults.categories,
+    ...ciOverrides,
+    beatPresets: {
+      ...defaults.beatPresets,
+      ...(saved.beatPresets || {}),
+      ...(ciOverrides.beatPresets || {}),
+    },
+    categories: mergedCategories,
   };
 }
 
@@ -295,11 +541,20 @@ export function saveSettings(partial: Partial<BotSettings>): BotSettings {
 export function loadSecrets(): RuntimeSecrets {
   const db = getDb();
   const env = getEnvSecrets();
+  const preferEnv = process.env.CI === 'true' || process.env.ENV_OVERRIDES_DB === 'true';
   const row = db
     .prepare('SELECT value FROM settings WHERE key = ?')
     .get('runtime_secrets') as { value?: string } | undefined;
 
   const stored = safeJsonParse<Partial<RuntimeSecrets>>(row?.value, {});
+  if (preferEnv) {
+    return {
+      apifyToken: env.apifyToken || stored.apifyToken?.trim() || '',
+      geminiApiKey: env.geminiApiKey || stored.geminiApiKey?.trim() || '',
+      openaiApiKey: env.openaiApiKey || stored.openaiApiKey?.trim() || '',
+      anthropicApiKey: env.anthropicApiKey || stored.anthropicApiKey?.trim() || '',
+    };
+  }
   return {
     apifyToken: stored.apifyToken?.trim() || env.apifyToken,
     geminiApiKey: stored.geminiApiKey?.trim() || env.geminiApiKey,
@@ -405,49 +660,53 @@ export function upsertTweets(tweets: RawTweet[]): { total: number; inserted: num
       scraped_at = excluded.scraped_at
   `);
 
-  for (const t of tweets) {
-    const exists = checkStmt.get(t.id);
-    if (!exists) inserted += 1;
-    upsertStmt.run(
-      t.id,
-      t.authorHandle,
-      t.authorName,
-      t.authorAvatar ?? null,
-      t.authorVerified ? 1 : 0,
-      t.authorFollowers ?? null,
-      t.text,
-      t.url,
-      t.postedAt,
-      t.scrapedAt,
-      t.likes,
-      t.reposts,
-      t.replies,
-      t.quotes,
-      t.bookmarks,
-      t.views,
-      JSON.stringify(t.mediaUrls || []),
-      JSON.stringify(t.externalUrls || []),
-      t.quotedAuthor ?? null,
-      t.quotedText ?? null,
-      t.isReply ? 1 : 0,
-      t.isRepost ? 1 : 0,
-      t.source,
-      t.sourceChannel,
-      t.preScore,
-      t.usedInStoryId ?? null,
-      t.filterNote ?? null,
-    );
-  }
+  return runInTransaction(db, () => {
+    for (const t of tweets) {
+      const exists = checkStmt.get(t.id);
+      if (!exists) inserted += 1;
+      upsertStmt.run(
+        t.id,
+        t.authorHandle,
+        t.authorName,
+        t.authorAvatar ?? null,
+        t.authorVerified ? 1 : 0,
+        t.authorFollowers ?? null,
+        t.text,
+        t.url,
+        t.postedAt,
+        t.scrapedAt,
+        t.likes,
+        t.reposts,
+        t.replies,
+        t.quotes,
+        t.bookmarks,
+        t.views,
+        JSON.stringify(t.mediaUrls || []),
+        JSON.stringify(t.externalUrls || []),
+        t.quotedAuthor ?? null,
+        t.quotedText ?? null,
+        t.isReply ? 1 : 0,
+        t.isRepost ? 1 : 0,
+        t.source,
+        t.sourceChannel,
+        t.preScore,
+        t.usedInStoryId ?? null,
+        t.filterNote ?? null,
+      );
+    }
 
-  return { total: tweets.length, inserted };
+    return { total: tweets.length, inserted };
+  });
 }
 
-export function getRecentTweets(hours = 24, includeDemo = false, limit = 300): RawTweet[] {
+export function getRecentTweets(hours = 24, includeDemo = false, limit = 600): RawTweet[] {
   const db = getDb();
   const cutoff = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  // Order by recency first (NOT pre_score) so newly inserted tweets with pre_score=0
+  // are never starved out before scoreAndFilterTweets() evaluates them.
   const sql = includeDemo
-    ? `SELECT * FROM tweets WHERE scraped_at >= ? ORDER BY pre_score DESC, posted_at DESC LIMIT ?`
-    : `SELECT * FROM tweets WHERE source != 'demo' AND scraped_at >= ? ORDER BY pre_score DESC, posted_at DESC LIMIT ?`;
+    ? `SELECT * FROM tweets WHERE scraped_at >= ? ORDER BY scraped_at DESC, posted_at DESC LIMIT ?`
+    : `SELECT * FROM tweets WHERE source != 'demo' AND scraped_at >= ? ORDER BY scraped_at DESC, posted_at DESC LIMIT ?`;
 
   const rows = db.prepare(sql).all(cutoff, limit) as Record<string, unknown>[];
   return rows.map(mapRowToTweet);
@@ -505,8 +764,10 @@ export function updateTweetScoring(
 
 export function deleteDemoData(): void {
   const db = getDb();
-  db.prepare(`DELETE FROM editions WHERE is_demo = 1`).run();
-  db.prepare(`DELETE FROM tweets WHERE source = 'demo'`).run();
+  runInTransaction(db, () => {
+    db.prepare(`DELETE FROM editions WHERE is_demo = 1`).run();
+    db.prepare(`DELETE FROM tweets WHERE source = 'demo'`).run();
+  });
 }
 
 // ---------- EDITIONS & STORIES ----------
@@ -627,120 +888,134 @@ export function saveEditionAndStories(
 ): void {
   const db = getDb();
 
-  // Preserve bookmarks/read flags for matching headlines on incremental daily refresh
-  const prevRows = db
-    .prepare('SELECT slug, bookmarked, is_read FROM stories WHERE edition_date = ?')
-    .all(edition.date) as { slug: string; bookmarked: number; is_read: number }[];
-  const prevState = new Map(
-    prevRows.map((r) => [r.slug, { bookmarked: Boolean(r.bookmarked), isRead: Boolean(r.is_read) }]),
-  );
-
-  db.prepare(`
-    INSERT INTO editions (
-      date, edition_number, title, executive_brief, top_themes, editorial_note,
-      is_demo, story_count, important_count, tweet_count, ai_provider_used, translations,
-      audio_url_en, audio_url_fr, audio_duration_sec, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(date) DO UPDATE SET
-      title = excluded.title,
-      executive_brief = excluded.executive_brief,
-      top_themes = excluded.top_themes,
-      editorial_note = excluded.editorial_note,
-      is_demo = excluded.is_demo,
-      story_count = excluded.story_count,
-      important_count = excluded.important_count,
-      tweet_count = excluded.tweet_count,
-      ai_provider_used = excluded.ai_provider_used,
-      translations = excluded.translations,
-      audio_url_en = excluded.audio_url_en,
-      audio_url_fr = excluded.audio_url_fr,
-      audio_duration_sec = excluded.audio_duration_sec,
-      updated_at = excluded.updated_at
-  `).run(
-    edition.date,
-    edition.editionNumber,
-    edition.title,
-    edition.executiveBrief,
-    JSON.stringify(edition.topThemes),
-    edition.editorialNote,
-    edition.isDemo ? 1 : 0,
-    publishedStories.length,
-    publishedStories.filter((s) => s.isImportant).length,
-    edition.tweetCount,
-    edition.aiProviderUsed,
-    edition.translations ? JSON.stringify(edition.translations) : null,
-    edition.audioUrlEn ?? null,
-    edition.audioUrlFr ?? null,
-    edition.audioDurationSec ?? null,
-    edition.createdAt,
-    edition.updatedAt,
-  );
-
-  db.prepare('DELETE FROM stories WHERE edition_date = ?').run(edition.date);
-
-  const insertStory = db.prepare(`
-    INSERT INTO stories (
-      id, edition_date, slug, headline, dek, summary, body_paragraphs, why_it_matters,
-      key_points, explainer, deep_analysis, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
-      urgency, tags, read_time_minutes, source_tweet_ids,
-      verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
-      translations, audio_url_en, audio_url_fr, audio_duration_sec, audio_chapters_en, audio_chapters_fr, bookmarked, is_read, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const allStories = [
-    ...publishedStories.map((s) => ({ ...s, isPublished: true })),
-    ...rejectedStories.map((s) => ({ ...s, isPublished: false })),
-  ];
-
-  for (const s of allStories) {
-    const saved = prevState.get(s.slug);
-    insertStory.run(
-      s.id,
-      edition.date,
-      s.slug,
-      s.headline,
-      s.dek,
-      s.summary,
-      JSON.stringify(s.bodyParagraphs),
-      s.whyItMatters,
-      JSON.stringify(s.keyPoints),
-      s.explainer ? JSON.stringify(s.explainer) : null,
-      s.deepAnalysis ? JSON.stringify(s.deepAnalysis) : null,
-      s.category,
-      s.isImportant ? 1 : 0,
-      s.importanceScore,
-      s.readingRank,
-      s.priorityTier,
-      s.priorityReason,
-      s.urgency,
-      JSON.stringify(s.tags),
-      s.readTimeMinutes,
-      JSON.stringify(s.sourceTweetIds),
-      s.verificationStatus,
-      s.verificationConfidence,
-      s.verificationSummary,
-      s.verificationQuery,
-      JSON.stringify(s.verificationSources || []),
-      s.isPublished ? 1 : 0,
-      s.translations ? JSON.stringify(s.translations) : null,
-      s.audioUrlEn ?? null,
-      s.audioUrlFr ?? null,
-      s.audioDurationSec ?? null,
-      s.audioChaptersEn ? JSON.stringify(s.audioChaptersEn) : null,
-      s.audioChaptersFr ? JSON.stringify(s.audioChaptersFr) : null,
-      saved?.bookmarked || s.bookmarked ? 1 : 0,
-      saved?.isRead || s.isRead ? 1 : 0,
-      s.createdAt,
-      s.updatedAt,
+  runInTransaction(db, () => {
+    // Preserve bookmarks/read flags for matching headlines on incremental daily refresh
+    const prevRows = db
+      .prepare('SELECT id, slug, bookmarked, is_read FROM stories WHERE edition_date = ?')
+      .all(edition.date) as { id: string; slug: string; bookmarked: number; is_read: number }[];
+    const prevState = new Map(
+      prevRows.map((r) => [r.slug, { bookmarked: Boolean(r.bookmarked), isRead: Boolean(r.is_read) }]),
     );
 
-    if (s.isPublished) {
-      for (const tweetId of s.sourceTweetIds) {
-        db.prepare('UPDATE tweets SET used_in_story_id = ? WHERE id = ?').run(s.id, tweetId);
+    // Clear stale used_in_story_id references pointing to stories being replaced for this edition
+    if (prevRows.length > 0) {
+      const clearTweetRef = db.prepare(
+        'UPDATE tweets SET used_in_story_id = NULL WHERE used_in_story_id = ?',
+      );
+      for (const prev of prevRows) {
+        clearTweetRef.run(prev.id);
       }
     }
-  }
+
+    db.prepare(`
+      INSERT INTO editions (
+        date, edition_number, title, executive_brief, top_themes, editorial_note,
+        is_demo, story_count, important_count, tweet_count, ai_provider_used, translations,
+        audio_url_en, audio_url_fr, audio_duration_sec, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(date) DO UPDATE SET
+        title = excluded.title,
+        executive_brief = excluded.executive_brief,
+        top_themes = excluded.top_themes,
+        editorial_note = excluded.editorial_note,
+        is_demo = excluded.is_demo,
+        story_count = excluded.story_count,
+        important_count = excluded.important_count,
+        tweet_count = excluded.tweet_count,
+        ai_provider_used = excluded.ai_provider_used,
+        translations = excluded.translations,
+        audio_url_en = excluded.audio_url_en,
+        audio_url_fr = excluded.audio_url_fr,
+        audio_duration_sec = excluded.audio_duration_sec,
+        updated_at = excluded.updated_at
+    `).run(
+      edition.date,
+      edition.editionNumber,
+      edition.title,
+      edition.executiveBrief,
+      JSON.stringify(edition.topThemes),
+      edition.editorialNote,
+      edition.isDemo ? 1 : 0,
+      publishedStories.length,
+      publishedStories.filter((s) => s.isImportant).length,
+      edition.tweetCount,
+      edition.aiProviderUsed,
+      edition.translations ? JSON.stringify(edition.translations) : null,
+      edition.audioUrlEn ?? null,
+      edition.audioUrlFr ?? null,
+      edition.audioDurationSec ?? null,
+      edition.createdAt,
+      edition.updatedAt,
+    );
+
+    db.prepare('DELETE FROM stories WHERE edition_date = ?').run(edition.date);
+
+    const insertStory = db.prepare(`
+      INSERT INTO stories (
+        id, edition_date, slug, headline, dek, summary, body_paragraphs, why_it_matters,
+        key_points, explainer, deep_analysis, category, is_important, importance_score, reading_rank, priority_tier, priority_reason,
+        urgency, tags, read_time_minutes, source_tweet_ids,
+        verification_status, verification_confidence, verification_summary, verification_query, verification_sources, is_published,
+        translations, audio_url_en, audio_url_fr, audio_duration_sec, audio_chapters_en, audio_chapters_fr, bookmarked, is_read, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const updateTweetRef = db.prepare('UPDATE tweets SET used_in_story_id = ? WHERE id = ?');
+
+    const allStories = [
+      ...publishedStories.map((s) => ({ ...s, isPublished: true })),
+      ...rejectedStories.map((s) => ({ ...s, isPublished: false })),
+    ];
+
+    for (const s of allStories) {
+      const saved = prevState.get(s.slug);
+      insertStory.run(
+        s.id,
+        edition.date,
+        s.slug,
+        s.headline,
+        s.dek,
+        s.summary,
+        JSON.stringify(s.bodyParagraphs),
+        s.whyItMatters,
+        JSON.stringify(s.keyPoints),
+        s.explainer ? JSON.stringify(s.explainer) : null,
+        s.deepAnalysis ? JSON.stringify(s.deepAnalysis) : null,
+        s.category,
+        s.isImportant ? 1 : 0,
+        s.importanceScore,
+        s.readingRank,
+        s.priorityTier,
+        s.priorityReason,
+        s.urgency,
+        JSON.stringify(s.tags),
+        s.readTimeMinutes,
+        JSON.stringify(s.sourceTweetIds),
+        s.verificationStatus,
+        s.verificationConfidence,
+        s.verificationSummary,
+        s.verificationQuery,
+        JSON.stringify(s.verificationSources || []),
+        s.isPublished ? 1 : 0,
+        s.translations ? JSON.stringify(s.translations) : null,
+        s.audioUrlEn ?? null,
+        s.audioUrlFr ?? null,
+        s.audioDurationSec ?? null,
+        s.audioChaptersEn ? JSON.stringify(s.audioChaptersEn) : null,
+        s.audioChaptersFr ? JSON.stringify(s.audioChaptersFr) : null,
+        saved?.bookmarked || s.bookmarked ? 1 : 0,
+        saved?.isRead || s.isRead ? 1 : 0,
+        s.createdAt,
+        s.updatedAt,
+      );
+
+      if (s.isPublished) {
+        for (const tweetId of s.sourceTweetIds) {
+          updateTweetRef.run(s.id, tweetId);
+        }
+      }
+    }
+  });
 }
 
 export function listEditions(limit = 60): Edition[] {
@@ -799,11 +1074,15 @@ export function searchStories(query: string, limit = 40): Story[] {
   const rows = db
     .prepare(
       `SELECT * FROM stories
-       WHERE is_published = 1 AND (headline LIKE ? OR dek LIKE ? OR summary LIKE ? OR tags LIKE ? OR category LIKE ?)
+       WHERE is_published = 1
+         AND (
+           headline LIKE ? OR dek LIKE ? OR summary LIKE ?
+           OR tags LIKE ? OR category LIKE ? OR COALESCE(translations, '') LIKE ?
+         )
        ORDER BY edition_date DESC, importance_score DESC
        LIMIT ?`,
     )
-    .all(pattern, pattern, pattern, pattern, pattern, limit) as Record<string, unknown>[];
+    .all(pattern, pattern, pattern, pattern, pattern, pattern, limit) as Record<string, unknown>[];
   return rows.map((r) => mapRowToStory(r, true));
 }
 
@@ -934,6 +1213,24 @@ export function listScrapeRuns(limit = 25): ScrapeRun[] {
     .prepare('SELECT * FROM scrape_runs ORDER BY id DESC LIMIT ?')
     .all(limit) as Record<string, unknown>[];
   return rows.map(mapRowToRun);
+}
+
+/**
+ * Cleans up orphaned 'running' scrape_runs left behind by crashes or kills.
+ */
+export function markInterruptedRunsFailed(): number {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const res = db
+    .prepare(
+      `UPDATE scrape_runs
+       SET status = 'failed',
+           finished_at = ?,
+           error_message = COALESCE(error_message, 'Interrupted by process exit before completion.')
+       WHERE status = 'running'`,
+    )
+    .run(now);
+  return Number(res.changes || 0);
 }
 
 export function getLastLiveScrapeTimestamp(): string | null {

@@ -72,6 +72,22 @@ function slugify(text: string): string {
     .slice(0, 72);
 }
 
+/**
+ * Generates a deterministic, bookmark- & deep-link-stable story ID for a given edition date + slug
+ * so 6-hour same-day refreshes preserve localStorage bookmarks, read checkmarks, and audio cache.
+ */
+function makeStableStoryId(editionDate: string, slug: string, usedIds: Set<string>): string {
+  const hash = crypto.createHash('sha1').update(`${editionDate}:${slug}`).digest('hex').slice(0, 10);
+  let candidate = `story-${editionDate}-${hash}`;
+  let suffix = 2;
+  while (usedIds.has(candidate)) {
+    candidate = `story-${editionDate}-${hash}-${suffix}`;
+    suffix += 1;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
+
 function estimateReadMinutes(paragraphs: string[]): number {
   const words = paragraphs.join(' ').split(/\s+/).filter(Boolean).length;
   return Math.max(1, Math.min(8, Math.ceil(words / 180)));
@@ -173,6 +189,13 @@ function classifyCategoryHeuristic(text: string, categories: string[]): string {
     categories.find((c) => c.toLowerCase() === name.toLowerCase());
 
   if (
+    /\b(signed into law|new law|takes effect|effective jan|legislation|executive order|decree|regulation|regulatory|supreme court|court ruled|parliament passed|senate passed|antitrust|digital id|surveillance bill|capital controls|tax hike|tax cut|privacy law|ai act|export controls|ban takes effect)\b/i.test(
+      lower,
+    )
+  ) {
+    return has('Law, Policy & Regulation') || has('Geopolitics & World') || categories[0];
+  }
+  if (
     /\b(clavicular|sneako|kick streamer|twitch|streamer|drama|youtuber|viral clip|podcast|beef|cancel|cancelled|influencer|slop|adin ross|mrbeast|xqc|kai cenat|asmon|destiny|hasan|meme)\b/i.test(
       lower,
     )
@@ -271,6 +294,7 @@ function buildHeuristicEdition(
     if (!placed) clusters.push([tweet]);
   }
 
+  const usedHeuristicIds = new Set<string>();
   const stories: Story[] = clusters.slice(0, 14).map((cluster, idx) => {
     const lead = cluster[0];
     const combinedText = cluster.map((c) => c.text).join(' ');
@@ -322,10 +346,11 @@ function buildHeuristicEdition(
     const priorityTier = inferPriorityTier(importanceScore, isImportant, urgency);
     const priorityReason = defaultPriorityReason(priorityTier, category, importanceScore);
 
+    const storySlug = slugify(headline) || `story-${idx + 1}`;
     return {
-      id: `story-${editionDate}-${crypto.randomBytes(4).toString('hex')}`,
+      id: makeStableStoryId(editionDate, storySlug, usedHeuristicIds),
       editionDate,
-      slug: slugify(headline) || `story-${idx + 1}`,
+      slug: storySlug,
       headline,
       dek: `Synthesized from ${cluster.length} X ${cluster.length === 1 ? 'post' : 'posts'} by ${handles.slice(0, 3).join(', ')}.`,
       summary,
@@ -434,9 +459,10 @@ export async function generateJournalismEdition(
 Your mission: Turn raw posts scraped from the reader's X (Twitter) feed into crisp, authoritative, noise-free daily journalism.
 
 EDITORIAL STANDARDS:
-1. FOCUS & PRIORITY: The reader primarily tracks: ${settings.editorialFocus}. Prioritize major AI industry breakthroughs, frontier model launches, research, agent tooling, compute/chips, and startup moves — while also covering major non-AI trending stories from the feed so they stay informed on everything important.
-2. CLUSTER RELATED POSTS: If multiple tweets discuss the same release, event, paper, or debate, merge them into ONE comprehensive multi-source story citing all relevant tweet IDs! Never create duplicate stories about the same event.
-3. FILTER NOISE: Completely ignore memes, vague engagement bait, self-promo fluff, or low-substance banter.
+1. FOCUS & PRIORITY: The reader primarily tracks: ${settings.editorialFocus}.
+   - SHADOW-DUMP & REAL-WORLD SIGNAL PRIORITY: Governments, parliaments, regulators, and markets frequently push major laws (especially January 1 effective-date laws, tax/regulatory changes, executive decrees, surveillance/digital-ID bills, court rulings), sovereign economic/political moves, tariffs, sanctions, and bond/FX/commodity shocks under the cover of holidays and New Year media noise. Actively hunt for and elevate those real-world legislative, macroeconomic, market-moving, and geopolitical developments to the top of the paper alongside major frontier AI moves.
+2. CLUSTER RELATED POSTS (BUT NEVER BUNDLE UNRELATED LAWS): If multiple tweets discuss the EXACT same law, market move, geopolitical event, release, or paper, merge them into ONE comprehensive multi-source story citing all relevant tweet IDs. However, NEVER lump unrelated laws or separate countries/states into one grab-bag roundup headline (e.g., do NOT combine a federal tariff/vehicle ban and a separate state tax law in the same story) — give each distinct law, decree, or country event its own focused, independently verifiable story naming the exact bill, country/state, or agency in the headline!
+3. RUTHLESSLY FILTER DISTRACTIONS & HOLIDAY NOISE: Completely ignore New Year's Eve celebrations, fireworks, countdowns, "Happy New Year / 2026 wrapped" nostalgia, ceremonial greetings, celebrity gossip, memes, vague engagement bait, self-promo "New Year gift" packs, or low-substance banter. Only cover a New Year-timed item if a REAL law, policy, tax, tariff, geopolitical move, or market shock is actually taking effect.
 4. PRIORITY RANKING & IMPORTANT TIER: Rank EVERY story cleanly from MOST important (score 95-100) down to LEAST important (score 40-65). Assign each story a "priorityTier" telling the reader explicitly how urgently to read it:
    - "must_read": Top 1-3 truly pivotal, must-read-first stories today (score 88-100, isImportant: true, urgency: "breaking" or "high")
    - "should_read": Next 2-4 important stories worth going through carefully (score 78-87, isImportant: true, urgency: "high")
@@ -520,6 +546,7 @@ ${JSON.stringify(tweetIndex)}`;
     }
 
     const now = new Date().toISOString();
+    const usedStoryIds = new Set<string>();
     const stories: Story[] = rawStories
       .map((s, idx): Story | null => {
         const headline = String(s.headline || '').trim();
@@ -560,10 +587,11 @@ ${JSON.stringify(tweetIndex)}`;
           String(s.priorityReason || '').trim() ||
           defaultPriorityReason(priorityTier, category, importanceScore);
 
+        const storySlug = slugify(headline) || `story-${idx + 1}`;
         return {
-          id: `story-${editionDate}-${crypto.randomBytes(4).toString('hex')}`,
+          id: makeStableStoryId(editionDate, storySlug, usedStoryIds),
           editionDate,
-          slug: slugify(headline) || `story-${idx + 1}`,
+          slug: storySlug,
           headline,
           dek: String(s.dek || s.summary || '').trim(),
           summary: String(s.summary || s.dek || bodyParagraphs[0] || '').trim(),

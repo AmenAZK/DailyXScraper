@@ -41,7 +41,7 @@ function getNextDueInfo(cronExpr: string): {
   };
 }
 
-export function reloadScheduler(checkCatchUp = false): void {
+export function stopScheduler(): void {
   if (currentTask) {
     currentTask.stop();
     currentTask = null;
@@ -50,6 +50,10 @@ export function reloadScheduler(checkCatchUp = false): void {
     clearTimeout(catchUpTimer);
     catchUpTimer = null;
   }
+}
+
+export function reloadScheduler(checkCatchUp = false): void {
+  stopScheduler();
 
   const settings = loadSettings();
   currentCron = settings.scrapeCron;

@@ -50,13 +50,19 @@ async function tryLoadStaticBundle(): Promise<StaticBundle | null> {
       cache: 'no-cache',
     })
       .then(async (res) => {
-        if (!res.ok) return null;
+        if (!res.ok) {
+          staticBundlePromise = null;
+          return null;
+        }
         const bundle = (await res.json()) as StaticBundle;
         cachedStaticBundle = bundle;
         staticMode = true;
         return bundle;
       })
-      .catch(() => null);
+      .catch(() => {
+        staticBundlePromise = null;
+        return null;
+      });
   }
   return staticBundlePromise;
 }
@@ -217,12 +223,19 @@ export async function searchAllStories(query: string): Promise<Story[]> {
     const q = query.toLowerCase();
     return cachedStaticBundle.editions
       .flatMap((e) => e.stories)
-      .filter(
-        (s) =>
+      .filter((s) => {
+        const fr = s.translations?.fr;
+        return (
           s.headline.toLowerCase().includes(q) ||
+          s.dek.toLowerCase().includes(q) ||
           s.summary.toLowerCase().includes(q) ||
-          s.category.toLowerCase().includes(q),
-      );
+          s.category.toLowerCase().includes(q) ||
+          s.tags.some((tag) => tag.toLowerCase().includes(q)) ||
+          Boolean(fr?.headline?.toLowerCase().includes(q)) ||
+          Boolean(fr?.dek?.toLowerCase().includes(q)) ||
+          Boolean(fr?.summary?.toLowerCase().includes(q))
+        );
+      });
   }
   const res = await apiJson<{ stories: Story[] }>(
     `/api/stories/search?q=${encodeURIComponent(query)}`,
